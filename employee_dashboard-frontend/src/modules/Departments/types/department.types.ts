@@ -49,6 +49,7 @@ export interface DepartmentItem {
   teamLead: TeamLeadMember;
   totalEmployees: number;
   activeEmployees?: number;
+  workActiveCount?: number;
   activeProjectsCount: number;
   activeProjectsLabel: string;
   status: DepartmentStatus;

@@ -12,6 +12,8 @@ import {
   Landmark,
 } from 'lucide-react';
 import { DepartmentType, Employee } from '../types/employee.types';
+import { DepartmentItem } from '../../Departments/types/department.types';
+import { departmentService } from '../../Departments/services/department.service';
 
 interface DepartmentFilterDrawerProps {
   isOpen: boolean;
@@ -19,6 +21,7 @@ interface DepartmentFilterDrawerProps {
   onSelectDepartment: (department: DepartmentType) => void;
   selectedDepartment: string;
   employees: Employee[];
+  departments?: DepartmentItem[];
 }
 
 interface DepartmentMetadata {
@@ -27,8 +30,6 @@ interface DepartmentMetadata {
   icon: React.ElementType;
   iconColor: string;
   iconBg: string;
-  teamLeadCount: number;
-  activeProjects: string;
   accentBorder: string;
 }
 
@@ -40,8 +41,6 @@ const DEPARTMENTS_METADATA: DepartmentMetadata[] = [
     icon: Code2,
     iconColor: 'text-blue-600',
     iconBg: 'bg-blue-50',
-    teamLeadCount: 3,
-    activeProjects: '12 Active Projects',
     accentBorder: 'hover:border-blue-500',
   },
   {
@@ -51,8 +50,6 @@ const DEPARTMENTS_METADATA: DepartmentMetadata[] = [
     icon: Megaphone,
     iconColor: 'text-purple-600',
     iconBg: 'bg-purple-50',
-    teamLeadCount: 1,
-    activeProjects: '8 Active Campaigns',
     accentBorder: 'hover:border-purple-500',
   },
   {
@@ -62,8 +59,6 @@ const DEPARTMENTS_METADATA: DepartmentMetadata[] = [
     icon: TrendingUp,
     iconColor: 'text-amber-600',
     iconBg: 'bg-amber-50',
-    teamLeadCount: 1,
-    activeProjects: '5 Revenue Pipelines',
     accentBorder: 'hover:border-amber-500',
   },
   {
@@ -73,8 +68,6 @@ const DEPARTMENTS_METADATA: DepartmentMetadata[] = [
     icon: Landmark,
     iconColor: 'text-emerald-600',
     iconBg: 'bg-emerald-50',
-    teamLeadCount: 1,
-    activeProjects: '3 Operational Workflows',
     accentBorder: 'hover:border-emerald-500',
   },
 ];
@@ -85,8 +78,12 @@ export const DepartmentFilterDrawer: React.FC<DepartmentFilterDrawerProps> = ({
   onSelectDepartment,
   selectedDepartment,
   employees,
+  departments,
 }) => {
   if (!isOpen) return null;
+
+  const liveDepartments = departments && departments.length > 0 ? departments : departmentService.getDepartments();
+  const totalActiveStaff = employees.filter((e) => !e.isDeleted && e.status === 'Active').length;
 
   return (
     <div className="fixed inset-0 z-50 overflow-hidden bg-slate-900/40 backdrop-blur-sm animate-in fade-in duration-200">
@@ -119,14 +116,40 @@ export const DepartmentFilterDrawer: React.FC<DepartmentFilterDrawerProps> = ({
           {/* Department List */}
           <div className="flex-1 overflow-y-auto p-5 space-y-4">
             <div className="flex items-center justify-between text-xs text-slate-500 pb-1">
-              <span>Organization Divisions (4 Total)</span>
-              <span className="font-semibold text-slate-700">All Active</span>
+              <span>Organization Divisions ({DEPARTMENTS_METADATA.length} Total)</span>
+              <span className="font-semibold text-slate-700">{totalActiveStaff} Active</span>
             </div>
 
             {DEPARTMENTS_METADATA.map((dept) => {
               const Icon = dept.icon;
-              const deptEmployees = employees.filter((e) => e.department === dept.name);
+              const activeStaff = employees.filter(
+                (e) => !e.isDeleted && e.status === 'Active' && e.department === dept.name
+              );
+              const staffCount = activeStaff.length;
+              const liveDept = liveDepartments.find((d) => d.name === dept.name);
+
+              const leadIds = new Set<string>();
+              for (const tl of liveDept?.teamLeads || []) {
+                const match = activeStaff.find(
+                  (e) =>
+                    (tl.employeeId && e.employeeId === tl.employeeId) ||
+                    (tl.companyEmail && e.companyEmail === tl.companyEmail) ||
+                    e.id === tl.employeeId
+                );
+                if (match) leadIds.add(match.employeeId || match.id);
+              }
+              for (const emp of activeStaff) {
+                if ((emp.designation || '').toLowerCase().includes('team lead')) {
+                  leadIds.add(emp.employeeId || emp.id);
+                }
+              }
+              const leadsCount = leadIds.size;
+              const workActiveCount =
+                liveDept?.workActiveCount !== undefined
+                  ? Math.min(liveDept.workActiveCount, staffCount)
+                  : staffCount;
               const isSelected = selectedDepartment === dept.name;
+              const isDeptActive = staffCount > 0;
 
               return (
                 <div
@@ -153,9 +176,19 @@ export const DepartmentFilterDrawer: React.FC<DepartmentFilterDrawerProps> = ({
                         <h3 className="text-sm font-bold text-slate-900 group-hover:text-blue-600 transition">
                           {dept.name}
                         </h3>
-                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200/60 mt-0.5">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                          Active
+                        <span
+                          className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border mt-0.5 ${
+                            isDeptActive
+                              ? 'text-emerald-700 bg-emerald-50 border-emerald-200/60'
+                              : 'text-slate-600 bg-slate-100 border-slate-200'
+                          }`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              isDeptActive ? 'bg-emerald-500' : 'bg-slate-400'
+                            }`}
+                          />
+                          {isDeptActive ? 'Active' : 'Inactive'}
                         </span>
                       </div>
                     </div>
@@ -179,7 +212,7 @@ export const DepartmentFilterDrawer: React.FC<DepartmentFilterDrawerProps> = ({
                         <span>Staff</span>
                       </div>
                       <span className="text-xs font-bold text-slate-800">
-                        {deptEmployees.length}
+                        {staffCount}
                       </span>
                     </div>
 
@@ -189,7 +222,7 @@ export const DepartmentFilterDrawer: React.FC<DepartmentFilterDrawerProps> = ({
                         <span>Leads</span>
                       </div>
                       <span className="text-xs font-bold text-indigo-700">
-                        {dept.teamLeadCount}
+                        {leadsCount}
                       </span>
                     </div>
 
@@ -199,7 +232,7 @@ export const DepartmentFilterDrawer: React.FC<DepartmentFilterDrawerProps> = ({
                         <span>Work</span>
                       </div>
                       <span className="text-[11px] font-bold text-slate-700 truncate block">
-                        {dept.activeProjects.split(' ')[0]} Active
+                        {workActiveCount} Active
                       </span>
                     </div>
                   </div>

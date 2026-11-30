@@ -13,6 +13,22 @@ import {
 const MAX_PHOTO_SIZE = 2 * 1024 * 1024;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+function getNewPasswordErrors(password: string, currentPassword: string): string[] {
+  if (!password) return ['New password is required.'];
+
+  const errors: string[] = [];
+  if (password.length < 8) errors.push('Password must be at least 8 characters.');
+  if (!/[A-Z]/.test(password)) errors.push('Include one uppercase letter.');
+  if (!/[a-z]/.test(password)) errors.push('Include one lowercase letter.');
+  if (!/[0-9]/.test(password)) errors.push('Include one number.');
+  if (!/[^A-Za-z0-9\s]/.test(password)) errors.push('Include one special character.');
+  if (/\s/.test(password)) errors.push('Password cannot contain spaces.');
+  if (password === currentPassword) {
+    errors.push('New password cannot be the same as the current password.');
+  }
+  return errors;
+}
+
 function AdminProfileSettingsPage() {
   const navigate = useNavigate();
   const [savedProfile, setSavedProfile] = useState<AdminProfile>(readAdminProfile);
@@ -31,6 +47,27 @@ function AdminProfileSettingsPage() {
   const [passwordError, setPasswordError] = useState('');
   const [passwordSuccess, setPasswordSuccess] = useState('');
   const [isChangingPassword, setIsChangingPassword] = useState(false);
+  const [touchedPasswordFields, setTouchedPasswordFields] = useState({
+    current: false,
+    new: false,
+    confirm: false,
+  });
+
+  const newPasswordErrors = getNewPasswordErrors(newPassword, currentPassword);
+  const currentPasswordError =
+    touchedPasswordFields.current && !currentPassword ? 'Current password is required.' : '';
+  const confirmPasswordError =
+    touchedPasswordFields.confirm && !confirmPassword
+      ? 'Confirm new password is required.'
+      : touchedPasswordFields.confirm && confirmPassword !== newPassword
+        ? 'Passwords do not match.'
+        : '';
+  const canSavePassword =
+    Boolean(currentPassword) &&
+    newPasswordErrors.length === 0 &&
+    Boolean(confirmPassword) &&
+    confirmPassword === newPassword &&
+    !isChangingPassword;
 
   // Load live admin profile from backend on mount
   useEffect(() => {
@@ -144,17 +181,16 @@ function AdminProfileSettingsPage() {
     e.preventDefault();
     setPasswordError('');
     setPasswordSuccess('');
+    setTouchedPasswordFields({ current: true, new: true, confirm: true });
 
     if (!currentPassword) {
-      setPasswordError('Please enter your current password.');
+      setPasswordError('Current password is required.');
       return;
     }
-    if (!newPassword || newPassword.length < 6) {
-      setPasswordError('New password must be at least 6 characters long.');
+    if (newPasswordErrors.length > 0) {
       return;
     }
-    if (newPassword !== confirmPassword) {
-      setPasswordError('New password and confirmation password do not match.');
+    if (!confirmPassword || newPassword !== confirmPassword) {
       return;
     }
 
@@ -163,11 +199,13 @@ function AdminProfileSettingsPage() {
       await apiClient.post('/auth/change-password', {
         currentPassword,
         newPassword,
+        confirmPassword,
       });
-      setPasswordSuccess('Password updated successfully! You can now log in with your new password.');
+      setPasswordSuccess('Password updated successfully.');
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
+      setTouchedPasswordFields({ current: false, new: false, confirm: false });
     } catch (error) {
       setPasswordError(extractApiError(error, 'Failed to update password. Verify your current password.'));
     } finally {
@@ -367,8 +405,17 @@ function AdminProfileSettingsPage() {
                 <div className="relative">
                   <input
                     type={showCurrentPassword ? 'text' : 'password'}
+                    required
                     value={currentPassword}
-                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    onChange={(e) => {
+                      setCurrentPassword(e.target.value);
+                      setTouchedPasswordFields((fields) => ({ ...fields, current: true }));
+                      setPasswordError('');
+                      setPasswordSuccess('');
+                    }}
+                    onBlur={() =>
+                      setTouchedPasswordFields((fields) => ({ ...fields, current: true }))
+                    }
                     placeholder="Enter current password"
                     className="w-full h-11 rounded-lg border border-slate-200 bg-white px-3.5 pr-10 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
                   />
@@ -380,6 +427,11 @@ function AdminProfileSettingsPage() {
                     {showCurrentPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
+                {currentPasswordError && (
+                  <p className="mt-1 text-xs text-rose-600" role="alert">
+                    {currentPasswordError}
+                  </p>
+                )}
               </div>
 
               <div>
@@ -389,9 +441,18 @@ function AdminProfileSettingsPage() {
                 <div className="relative">
                   <input
                     type={showNewPassword ? 'text' : 'password'}
+                    required
                     value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="Enter new password (min 6 chars)"
+                    onChange={(e) => {
+                      setNewPassword(e.target.value);
+                      setTouchedPasswordFields((fields) => ({ ...fields, new: true }));
+                      setPasswordError('');
+                      setPasswordSuccess('');
+                    }}
+                    onBlur={() =>
+                      setTouchedPasswordFields((fields) => ({ ...fields, new: true }))
+                    }
+                    placeholder="Enter new password (min 8 chars)"
                     className="w-full h-11 rounded-lg border border-slate-200 bg-white px-3.5 pr-10 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
                   />
                   <button
@@ -402,6 +463,15 @@ function AdminProfileSettingsPage() {
                     {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
+                {touchedPasswordFields.new && newPasswordErrors.length > 0 && (
+                  <ul aria-live="polite" className="mt-1 space-y-0.5">
+                    {newPasswordErrors.map((error) => (
+                      <li className="text-xs text-rose-600" key={error}>
+                        {error}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
 
               <div>
@@ -411,8 +481,17 @@ function AdminProfileSettingsPage() {
                 <div className="relative">
                   <input
                     type={showConfirmPassword ? 'text' : 'password'}
+                    required
                     value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    onChange={(e) => {
+                      setConfirmPassword(e.target.value);
+                      setTouchedPasswordFields((fields) => ({ ...fields, confirm: true }));
+                      setPasswordError('');
+                      setPasswordSuccess('');
+                    }}
+                    onBlur={() =>
+                      setTouchedPasswordFields((fields) => ({ ...fields, confirm: true }))
+                    }
                     placeholder="Confirm new password"
                     className="w-full h-11 rounded-lg border border-slate-200 bg-white px-3.5 pr-10 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
                   />
@@ -424,6 +503,11 @@ function AdminProfileSettingsPage() {
                     {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
+                {confirmPasswordError && (
+                  <p className="mt-1 text-xs text-rose-600" role="alert">
+                    {confirmPasswordError}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -440,11 +524,11 @@ function AdminProfileSettingsPage() {
 
             <div className="flex items-center justify-between pt-2 border-t border-slate-100">
               <span className="text-xs text-slate-400">
-                Must be at least 6 characters. Use letters, numbers, and symbols for high security.
+                8+ characters, uppercase, lowercase, number, special character, no spaces.
               </span>
               <button
                 type="submit"
-                disabled={isChangingPassword}
+                disabled={!canSavePassword}
                 className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 disabled:opacity-50"
               >
                 <KeyRound className="h-4 w-4" />

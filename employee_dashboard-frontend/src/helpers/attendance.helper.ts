@@ -1,23 +1,22 @@
 /**
  * Format late minutes as human-readable Late Duration.
  * Examples:
- * - 0 -> "0 Minutes"
- * - 27 -> "27 Minutes"
- * - 95 -> "1 Hour 35 Minutes"
+ * - 0 -> "0 Hours 0 Minutes"
+ * - 5 -> "5 Minutes"
+ * - 60 -> "1 Hour 0 Minutes"
+ * - 172 -> "2 Hours 52 Minutes"
  */
 export const formatLateDuration = (lateMinutes: number): string => {
   const mins = Math.max(0, Math.round(Number(lateMinutes) || 0));
-  if (mins === 0) return '0 Minutes';
+  if (mins === 0) return '0 Hours 0 Minutes';
   const hours = Math.floor(mins / 60);
   const remMinutes = mins % 60;
-  const parts: string[] = [];
-  if (hours > 0) {
-    parts.push(`${hours} ${hours === 1 ? 'Hour' : 'Hours'}`);
+  if (hours === 0) {
+    return `${remMinutes} ${remMinutes === 1 ? 'Minute' : 'Minutes'}`;
   }
-  if (remMinutes > 0) {
-    parts.push(`${remMinutes} ${remMinutes === 1 ? 'Minute' : 'Minutes'}`);
-  }
-  return parts.join(' ');
+  const hrLabel = `${hours} ${hours === 1 ? 'Hour' : 'Hours'}`;
+  const minLabel = `${remMinutes} ${remMinutes === 1 ? 'Minute' : 'Minutes'}`;
+  return `${hrLabel} ${minLabel}`;
 };
 
 /**

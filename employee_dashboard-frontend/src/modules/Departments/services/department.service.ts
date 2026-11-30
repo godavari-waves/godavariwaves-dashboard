@@ -41,6 +41,17 @@ const buildUnassignedLead = (department: DepartmentName): TeamLeadMember => ({
 });
 
 class DepartmentService {
+  private listeners = new Set<() => void>();
+
+  public subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private notifyListeners(): void {
+    this.listeners.forEach((listener) => listener());
+  }
+
   /**
    * Synchronize departments with live MySQL backend & live employee directory
    */
@@ -79,8 +90,10 @@ class DepartmentService {
           };
         });
 
-        const totalEmployees = Number(raw.totalEmployees ?? 0);
-        const activeEmployees = Number(raw.activeEmployees ?? 0);
+        const totalEmployees = Number(raw.activeEmployees ?? raw.totalEmployees ?? 0);
+        const activeEmployees = Number(raw.activeEmployees ?? totalEmployees);
+        const workActiveCount =
+          raw.workActiveCount !== undefined ? Number(raw.workActiveCount) : activeEmployees;
         const activeProjectsCount = Number(raw.active_projects_count ?? base.activeProjectsCount ?? 0);
 
         return {
@@ -91,6 +104,7 @@ class DepartmentService {
           monthlyTarget: raw.monthly_target ? String(raw.monthly_target) : base.monthlyTarget,
           totalEmployees,
           activeEmployees,
+          workActiveCount,
           activeProjectsCount,
           teamLeads: mappedLeads,
           teamLeadCount: mappedLeads.length,
@@ -105,7 +119,9 @@ class DepartmentService {
       });
 
       localStorage.setItem(DEPARTMENTS_STORAGE_KEY, JSON.stringify(synced));
-      return this.applyLiveEmployeeStats(synced);
+      const computed = this.applyLiveEmployeeStats(synced);
+      this.notifyListeners();
+      return computed;
     } catch {
       return this.getDepartments();
     }
@@ -128,43 +144,86 @@ class DepartmentService {
       teamLead: buildUnassignedLead(d.name),
       totalEmployees: 0,
       activeEmployees: 0,
+      workActiveCount: 0,
       status: 'Inactive',
     }));
   }
 
   /**
-   * Recompute department headcount, active count, active status, and valid team leads
-   * strictly from the live non-deleted employee roster.
+   * Recompute department headcount, active count, active status, work active count, and team leads
+   * strictly from live active non-deleted employees.
    */
   private applyLiveEmployeeStats(departments: DepartmentItem[]): DepartmentItem[] {
     const allEmployees: Employee[] = employeeService.getEmployees();
 
     return departments.map((dept) => {
-      const deptEmployees = allEmployees.filter((e) => e.department === dept.name);
-      const totalEmployees = deptEmployees.length;
-      const activeEmployees = deptEmployees.filter((e) => e.status === 'Active').length;
+      const activeEmployeesList = allEmployees.filter(
+        (e) => e.department === dept.name && !e.isDeleted && e.status === 'Active'
+      );
+      const activeCount = activeEmployeesList.length;
 
-      const validLeads = (dept.teamLeads || []).filter((lead) => {
-        const match = allEmployees.find(
+      // Keep only active, non-deleted Team Leads belonging to this department
+      const leadMap = new Map<string, TeamLeadMember>();
+      for (const lead of dept.teamLeads || []) {
+        const match = activeEmployeesList.find(
           (e) =>
             (lead.employeeId && e.employeeId === lead.employeeId) ||
             (lead.companyEmail && e.companyEmail === lead.companyEmail) ||
             e.id === lead.employeeId
         );
-        return Boolean(match && !match.isDeleted && match.status === 'Active' && match.department === dept.name);
-      });
+        if (match) {
+          leadMap.set(match.employeeId || match.id, {
+            ...lead,
+            employeeId: match.employeeId || lead.employeeId,
+            name: `${match.firstName} ${match.lastName}`.trim() || lead.name,
+            designation: match.designation || lead.designation,
+            status: 'Active',
+          });
+        }
+      }
 
+      // Also auto-include any Active employee marked with a Team Lead designation in this department
+      for (const emp of activeEmployeesList) {
+        if ((emp.designation || '').toLowerCase().includes('team lead')) {
+          const key = emp.employeeId || emp.id;
+          if (!leadMap.has(key)) {
+            leadMap.set(key, {
+              id: `desig-${emp.id}`,
+              employeeId: emp.employeeId,
+              name: `${emp.firstName} ${emp.lastName}`.trim(),
+              avatar:
+                emp.photoUrl ||
+                'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
+              designation: emp.designation,
+              email: emp.companyEmail,
+              companyEmail: emp.companyEmail,
+              phone: emp.mobileNumber || 'N/A',
+              assignedDate: emp.joiningDate || '',
+              status: 'Active',
+              department: dept.name,
+            });
+          }
+        }
+      }
+
+      const validLeads = Array.from(leadMap.values());
       const computedStatus: DepartmentItem['status'] =
         dept.status === 'Under Review' || dept.status === 'Restructuring'
           ? dept.status
-          : activeEmployees > 0
+          : activeCount > 0
           ? 'Active'
           : 'Inactive';
 
+      const workActiveCount =
+        dept.workActiveCount !== undefined
+          ? Math.min(Number(dept.workActiveCount), activeCount)
+          : activeCount;
+
       return {
         ...dept,
-        totalEmployees,
-        activeEmployees,
+        totalEmployees: activeCount,
+        activeEmployees: activeCount,
+        workActiveCount,
         status: computedStatus,
         teamLeads: validLeads,
         teamLeadCount: validLeads.length,
@@ -297,6 +356,7 @@ class DepartmentService {
 
     departments[deptIndex] = dept;
     localStorage.setItem(DEPARTMENTS_STORAGE_KEY, JSON.stringify(departments));
+    this.notifyListeners();
 
     // Log Activity
     this.addActivity(
@@ -356,6 +416,7 @@ class DepartmentService {
 
     departments[deptIndex] = dept;
     localStorage.setItem(DEPARTMENTS_STORAGE_KEY, JSON.stringify(departments));
+    this.notifyListeners();
 
     // Log Activity
     this.addActivity(
@@ -403,6 +464,7 @@ class DepartmentService {
 
     departments[index] = updated;
     localStorage.setItem(DEPARTMENTS_STORAGE_KEY, JSON.stringify(departments));
+    this.notifyListeners();
 
     this.addActivity(
       `${updated.name} parameters updated by ${adminName}`,

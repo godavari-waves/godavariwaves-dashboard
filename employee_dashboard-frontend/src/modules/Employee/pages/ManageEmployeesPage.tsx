@@ -15,6 +15,7 @@ import {
   Trash2,
   ShieldCheck,
   ShieldAlert,
+  CheckCircle2,
 } from 'lucide-react';
 import {
   DepartmentType,
@@ -40,6 +41,8 @@ import DesignationFilterDrawer from '../components/DesignationFilterDrawer';
 import BreadcrumbFilterTrail from '../components/BreadcrumbFilterTrail';
 import ActiveFilterChips from '../components/ActiveFilterChips';
 import designationService from '../services/designation.service';
+import { departmentService } from '../../Departments/services/department.service';
+import { DepartmentItem } from '../../Departments/types/department.types';
 import { exportEmployeesToExcel, exportEmployeesToPdf } from '../utils/employee.utils';
 import { extractApiError } from '../../../api/apiClient';
 
@@ -58,6 +61,9 @@ const INITIAL_FILTERS: EmployeeFilterOptions = {
 export const ManageEmployeesPage: React.FC = () => {
   // Master employee state
   const [employees, setEmployees] = useState<Employee[]>(() => employeeService.getEmployees());
+  const [departments, setDepartments] = useState<DepartmentItem[]>(() =>
+    departmentService.getDepartments()
+  );
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -69,6 +75,7 @@ export const ManageEmployeesPage: React.FC = () => {
 
   // Modals & Drawers state
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [isEmployeeCreatedDialogOpen, setIsEmployeeCreatedDialogOpen] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
   const [viewingEmployee, setViewingEmployee] = useState<Employee | null>(null);
   const [deletingEmployee, setDeletingEmployee] = useState<Employee | null>(null);
@@ -89,8 +96,11 @@ export const ManageEmployeesPage: React.FC = () => {
     try {
       const synced = await employeeService.syncFromBackend();
       setEmployees(synced);
+      const syncedDepts = await departmentService.syncFromBackend();
+      setDepartments(syncedDepts);
     } catch {
       setEmployees(employeeService.getEmployees());
+      setDepartments(departmentService.getDepartments());
     }
   };
 
@@ -103,6 +113,12 @@ export const ManageEmployeesPage: React.FC = () => {
     };
     window.addEventListener('gw:hrms-sync', onSync);
     return () => window.removeEventListener('gw:hrms-sync', onSync);
+  }, []);
+
+  useEffect(() => {
+    return departmentService.subscribe(() => {
+      setDepartments(departmentService.getDepartments());
+    });
   }, []);
 
   useEffect(() => {
@@ -323,12 +339,7 @@ export const ManageEmployeesPage: React.FC = () => {
         password: data.temporaryPassword,
         confirm_password: data.confirmPassword,
       });
-      await refreshEmployees();
-      addToast(
-        'success',
-        'Employee Created in MySQL',
-        `${data.firstName} ${data.lastName} (${data.employeeId}) saved securely.`
-      );
+      setIsEmployeeCreatedDialogOpen(true);
       return true;
     } catch (err) {
       addToast('error', 'Failed to Create Employee', extractApiError(err, 'Unable to save employee to database.'));
@@ -821,6 +832,7 @@ export const ManageEmployeesPage: React.FC = () => {
         onSelectDepartment={handleSelectDepartment}
         selectedDepartment={filters.department}
         employees={employees}
+        departments={departments}
       />
 
       {/* Designation Filter & Management Drawer */}
@@ -899,6 +911,37 @@ export const ManageEmployeesPage: React.FC = () => {
         onClose={() => setPasswordResetEmployee(null)}
         onPasswordReset={handleResetPassword}
       />
+
+      {isEmployeeCreatedDialogOpen && (
+        <div
+          aria-label="Employee created successfully."
+          aria-modal="true"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 animate-in fade-in duration-150"
+          role="dialog"
+        >
+          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-200">
+            <div className="flex flex-col items-center gap-4 text-center">
+              <CheckCircle2 aria-hidden="true" className="h-10 w-10 text-emerald-600" />
+              <p className="text-sm font-semibold text-slate-900">
+                Employee created successfully.
+              </p>
+            </div>
+            <div className="mt-6 flex justify-center">
+              <button
+                autoFocus
+                className="px-5 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition"
+                onClick={() => {
+                  setIsEmployeeCreatedDialogOpen(false);
+                  void refreshEmployees();
+                }}
+                type="button"
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Toast Notifications System */}
       <ToastNotification toasts={toasts} onDismiss={removeToast} />

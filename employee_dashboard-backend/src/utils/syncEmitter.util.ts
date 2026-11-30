@@ -2,6 +2,7 @@ import { getIO } from '../config/socket.config';
 
 export type SyncModule =
   | 'employee'
+  | 'department'
   | 'attendance'
   | 'leave'
   | 'work_update'

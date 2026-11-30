@@ -10,7 +10,7 @@ import {
 } from '../types/attendance.types';
 import { OFFICE_POLICY } from '../constants/attendance.constants';
 import { apiClient } from '../../../api/apiClient';
-import { formatTime12Hour } from '../../../helpers/attendance.helper';
+import { formatLateDuration, formatTime12Hour } from '../../../helpers/attendance.helper';
 
 const RECORDS_STORAGE_KEY = 'ems_admin_attendance_records_v3';
 const CORRECTIONS_STORAGE_KEY = 'ems_attendance_correction_requests_v3';
@@ -52,7 +52,9 @@ const calculateAttendance = (
   }
 
   const loginMinutes = timeToMinutes(loginTime);
-  const lateMinutes = Math.max(0, loginMinutes - timeToMinutes(OFFICE_POLICY.lateAfter));
+  const startMinutes = timeToMinutes(OFFICE_POLICY.officeStart);
+  const graceMinutes = Math.max(0, timeToMinutes(OFFICE_POLICY.lateAfter) - startMinutes);
+  const lateMinutes = Math.max(0, loginMinutes - startMinutes);
   const workingMinutes = logoutTime
     ? Math.max(0, timeToMinutes(logoutTime) - loginMinutes)
     : 0;
@@ -61,7 +63,7 @@ const calculateAttendance = (
     status:
       logoutTime && workingMinutes < OFFICE_POLICY.halfDayMinimumMinutes
         ? 'Half Day'
-        : lateMinutes > 0
+        : lateMinutes > graceMinutes
         ? 'Late'
         : 'Present',
     lateMinutes,
@@ -228,7 +230,7 @@ class AttendanceService {
           : row.status === 'Late'
           ? 'Employee Logged In Late'
           : 'Employee Marked Absent',
-        description: `${row.employee.firstName} ${row.employee.lastName} is ${lateAfter11 ? 'logged in after 11:00 AM' : row.status === 'Late' ? `late by ${row.lateMinutes} minutes` : 'absent'} on ${today}.`,
+        description: `${row.employee.firstName} ${row.employee.lastName} is ${lateAfter11 ? 'logged in after 11:00 AM' : row.status === 'Late' ? `late by ${formatLateDuration(row.lateMinutes)}` : 'absent'} on ${today}.`,
         category: 'attendance',
         priority: row.status === 'Absent' ? 'high' : 'medium',
         employeeName: `${row.employee.firstName} ${row.employee.lastName}`,

@@ -122,12 +122,13 @@ const run = async () => {
   const onTimeIn = new Date('2026-11-24T09:40:00');
   const lateIn = new Date('2026-11-24T10:15:00');
   const shiftOut = new Date('2026-11-24T18:30:00');
-  assert('Grace period (09:40 <= 09:45) yields 0 late minutes', calculateLateMinutes(onTimeIn) === 0);
-  assert('Late arrival (10:15) calculates 30 late minutes after 09:45 grace threshold', calculateLateMinutes(lateIn) === 30);
+  assert('Grace period (09:40 <= 09:45) calculates 10 late minutes from 09:30 AM', calculateLateMinutes(onTimeIn) === 10);
+  assert('Late arrival (10:15) calculates 45 late minutes from 09:30 AM', calculateLateMinutes(lateIn) === 45);
   const dur = calculateWorkingDuration(onTimeIn, shiftOut);
   assert('Working hours calculated accurately', dur.workingHours > 8.5, `${dur.workingHours} hrs`);
   assert('Half-day threshold detected (<4 hrs)', determineAttendanceStatus(0, 3.0) === 'Half Day');
-  assert('Late status detected (>0 late mins)', determineAttendanceStatus(20, 8.0) === 'Late');
+  assert('Grace period (15 mins) stays Present', determineAttendanceStatus(15, 8.0) === 'Present');
+  assert('Late status detected (>15 late mins)', determineAttendanceStatus(20, 8.0) === 'Late');
 
   const dates = getDateRange('2026-11-20', '2026-11-23');
   assert('Date range generation accurate', dates.length === 4);

@@ -301,21 +301,47 @@ export class AuthService {
     };
   }
 
-  public async changePassword(userId: number, currentPassword: string, newPassword: string) {
-    const user = await User.findByPk(userId);
+  public async changePassword(
+    userId: number,
+    currentPassword: string,
+    newPassword: string,
+    confirmPassword?: string
+  ) {
+    const user = await User.findByPk(userId, {
+      include: [{ model: Employee, as: 'employee', attributes: ['full_name'] }],
+    });
     if (!user) throw new AppError('User not found.', 404);
 
     const valid = await comparePassword(currentPassword, user.password_hash);
     if (!valid) throw new AppError('Current password is incorrect.', 400);
 
+    if (newPassword === currentPassword) {
+      throw new AppError('New password cannot be the same as the current password.', 400);
+    }
+
+    const passwordError = validateLoginPassword(newPassword);
+    if (passwordError) throw new AppError(passwordError, 400);
+
+    if (confirmPassword !== undefined && confirmPassword !== newPassword) {
+      throw new AppError('Passwords do not match.', 400);
+    }
+
     user.password_hash = await hashPassword(newPassword);
+    user.refresh_token_hash = null;
     await user.save();
 
+    const employee = user.get('employee') as Employee | undefined;
+    const changedAt = new Date();
     await auditLogService.log({
       userId,
       action: 'PASSWORD_CHANGED',
       entityType: 'User',
       entityId: userId,
+      newValues: {
+        adminName: employee?.full_name || user.email,
+        changedAt: changedAt.toISOString(),
+        action: 'Password Changed',
+      },
     });
     return { changed: true };
   }

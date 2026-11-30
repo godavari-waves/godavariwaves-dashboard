@@ -170,7 +170,7 @@ const AttendanceDrawer: React.FC<AttendanceDrawerProps> = ({ row, mode, onClose,
                     ['Login Time', formatTime12Hour(row.loginTime, '—')],
                     ['Logout Time', formatTime12Hour(row.logoutTime, '—')],
                     ['Working Hours', attendanceService.formatWorkingHours(row.workingMinutes)],
-                    ['Late Duration', row.lateMinutes ? formatLateDuration(row.lateMinutes) : '—'],
+                    ['Late Duration', row.loginTime ? formatLateDuration(row.lateMinutes) : '—'],
                     ['Status', row.status],
                   ].map(([label, value]) => (
                     <div key={label} className="rounded-xl border border-slate-200 p-3">

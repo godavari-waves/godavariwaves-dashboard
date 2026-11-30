@@ -1,6 +1,7 @@
 export interface HrmsSyncPayload {
   module:
     | 'employee'
+    | 'department'
     | 'attendance'
     | 'leave'
     | 'work_update'

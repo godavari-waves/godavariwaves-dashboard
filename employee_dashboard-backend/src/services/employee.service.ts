@@ -489,6 +489,12 @@ export class EmployeeService {
     }
 
     await emp.save();
+    if (
+      oldSnapshot.department_id !== emp.department_id ||
+      emp.employment_status === 'Inactive'
+    ) {
+      await departmentService.purgeTeamLeadForEmployee(emp.id);
+    }
     if (user) {
       if (updates.role_id !== undefined) {
         user.role_id = updates.role_id;
@@ -690,6 +696,7 @@ export class EmployeeService {
       entityId: emp.id,
     });
 
+    emitHrmsSync('employee', 'DELETED', { employeeId: emp.id });
     return { deleted: true, employeeId: emp.id };
   }
 

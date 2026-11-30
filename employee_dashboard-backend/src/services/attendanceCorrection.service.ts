@@ -16,6 +16,8 @@ import {
 } from '../helpers/attendanceCalculator.helper';
 import notificationService from './notification.service';
 import auditLogService from './auditLog.service';
+import { OFFICE_POLICY } from '../constants/officePolicy.constants';
+import emitHrmsSync from '../utils/syncEmitter.util';
 
 export class AttendanceCorrectionService {
   public async submitCorrection(
@@ -130,9 +132,14 @@ export class AttendanceCorrectionService {
           throw new AppError('Requested logout time must be after requested login time.', 400);
         }
 
-        const lateMinutes = calculateLateMinutes(loginDt);
+        const lateMinutes = calculateLateMinutes(loginDt, OFFICE_POLICY.START_TIME);
         const { workingMinutes, workingHours } = calculateWorkingDuration(loginDt, logoutDt);
-        const status = determineAttendanceStatus(lateMinutes, workingHours);
+        const status = determineAttendanceStatus(
+          lateMinutes,
+          workingHours,
+          OFFICE_POLICY.HALF_DAY_HOURS,
+          OFFICE_POLICY.GRACE_PERIOD_MINUTES
+        );
 
         let attendance = await Attendance.findOne({
           where: { employee_id: correction.employee_id, date: correction.attendance_date },
@@ -215,6 +222,10 @@ export class AttendanceCorrectionService {
       newValues: { status: action, rejectionReason },
     });
 
+    emitHrmsSync('attendance', `CORRECTION_${action.toUpperCase()}`, {
+      employeeId: correction.employee_id,
+      date: correction.attendance_date,
+    });
     return correction;
   }
 }

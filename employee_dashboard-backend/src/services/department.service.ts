@@ -1,5 +1,6 @@
 import { Op } from 'sequelize';
 import {
+  Attendance,
   Department,
   Designation,
   Employee,
@@ -8,6 +9,8 @@ import {
   AuditLog,
 } from '../models';
 import { AppError } from '../utils/appError.util';
+import { getTodayDateString } from '../utils/dateUtils.util';
+import emitHrmsSync from '../utils/syncEmitter.util';
 import auditLogService from './auditLog.service';
 import notificationService from './notification.service';
 
@@ -31,43 +34,56 @@ export class DepartmentService {
   }
 
   public async listDepartments() {
-    const departments = await Department.findAll({
-      include: [
-        { model: Designation, as: 'designations', where: { status: 'Active' }, required: false },
-        {
-          model: Employee,
-          as: 'employees',
-          where: { is_deleted: false },
-          required: false,
-          attributes: ['id', 'employee_code', 'full_name', 'company_email', 'phone', 'profile_picture', 'employment_status', 'designation_id'],
-          include: [{ model: Designation, as: 'designation', attributes: ['id', 'title'] }],
+    const today = getTodayDateString();
+    const [departments, todayAttendance] = await Promise.all([
+      Department.findAll({
+        include: [
+          { model: Designation, as: 'designations', where: { status: 'Active' }, required: false },
+          {
+            model: Employee,
+            as: 'employees',
+            where: { is_deleted: false, employment_status: 'Active' },
+            required: false,
+            attributes: ['id', 'employee_code', 'full_name', 'company_email', 'phone', 'profile_picture', 'employment_status', 'designation_id', 'department_id', 'joining_date'],
+            include: [{ model: Designation, as: 'designation', attributes: ['id', 'title'] }],
+          },
+          {
+            model: Team,
+            as: 'teams',
+            required: false,
+            include: [
+              {
+                model: TeamMember,
+                as: 'members',
+                where: { is_lead: true, status: 'Active' },
+                required: false,
+                include: [
+                  {
+                    model: Employee,
+                    as: 'employee',
+                    where: { is_deleted: false, employment_status: 'Active' },
+                    required: true,
+                    attributes: ['id', 'employee_code', 'full_name', 'company_email', 'phone', 'profile_picture', 'employment_status', 'department_id'],
+                    include: [{ model: Designation, as: 'designation', attributes: ['id', 'title'] }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+        order: [['id', 'ASC']],
+      }),
+      Attendance.findAll({
+        where: {
+          date: today,
+          clock_in: { [Op.ne]: null },
+          status: { [Op.ne]: 'Absent' },
         },
-        {
-          model: Team,
-          as: 'teams',
-          required: false,
-          include: [
-            {
-              model: TeamMember,
-              as: 'members',
-              where: { is_lead: true, status: 'Active' },
-              required: false,
-              include: [
-                {
-                  model: Employee,
-                  as: 'employee',
-                  where: { is_deleted: false, employment_status: 'Active' },
-                  required: true,
-                  attributes: ['id', 'employee_code', 'full_name', 'company_email', 'phone', 'profile_picture', 'employment_status'],
-                  include: [{ model: Designation, as: 'designation', attributes: ['id', 'title'] }],
-                },
-              ],
-            },
-          ],
-        },
-      ],
-      order: [['id', 'ASC']],
-    });
+        attributes: ['employee_id'],
+      }),
+    ]);
+
+    const clockedInEmployeeIds = new Set(todayAttendance.map((a) => Number(a.employee_id)));
 
     return departments.map((d) => {
       const json = d.toJSON() as unknown as Record<string, unknown>;
@@ -76,7 +92,11 @@ export class DepartmentService {
 
       for (const t of teams) {
         for (const m of t.members || []) {
-          if (m.employee && !leadMap.has(Number(m.employee.id))) {
+          if (
+            m.employee &&
+            Number(m.employee.department_id) === Number(d.id) &&
+            !leadMap.has(Number(m.employee.id))
+          ) {
             leadMap.set(Number(m.employee.id), {
               id: m.id,
               employeeId: m.employee.id,
@@ -93,13 +113,38 @@ export class DepartmentService {
         }
       }
 
+      const activeEmployeesList = ((d.get('employees') as Array<Employee & { designation?: Designation }>) || []).filter(
+        (e) => e.employment_status === 'Active'
+      );
+
+      for (const emp of activeEmployeesList) {
+        const desigTitle = (emp.designation?.title || '').toLowerCase();
+        if (desigTitle.includes('team lead') && !leadMap.has(Number(emp.id))) {
+          leadMap.set(Number(emp.id), {
+            id: `desig-${emp.id}`,
+            employeeId: emp.id,
+            employeeCode: emp.employee_code,
+            name: emp.full_name,
+            companyEmail: emp.company_email,
+            phone: emp.phone,
+            avatar: emp.profile_picture,
+            designation: emp.designation?.title || 'Team Lead',
+            assignedDate: emp.joining_date || null,
+            status: emp.employment_status,
+          });
+        }
+      }
+
       const teamLeads = Array.from(leadMap.values());
-      const employees = (d.get('employees') as Employee[]) || [];
+      const workActiveCount = activeEmployeesList.filter((e) =>
+        clockedInEmployeeIds.has(Number(e.id))
+      ).length;
 
       return {
         ...json,
-        totalEmployees: employees.length,
-        activeEmployees: employees.filter((e) => e.employment_status === 'Active').length,
+        totalEmployees: activeEmployeesList.length,
+        activeEmployees: activeEmployeesList.length,
+        workActiveCount,
         teamLeads,
         teamLeadCount: teamLeads.length,
         teamLead: teamLeads[0] || null,
@@ -241,6 +286,7 @@ export class DepartmentService {
       newValues: { employeeId: emp.id, employeeName: emp.full_name, department: dept.name },
     });
 
+    emitHrmsSync('department', 'UPDATED', { departmentId: dept.id });
     return this.getDepartmentById(dept.id);
   }
 
@@ -266,6 +312,7 @@ export class DepartmentService {
       oldValues: { employeeId },
     });
 
+    emitHrmsSync('department', 'UPDATED', { departmentId });
     return this.getDepartmentById(departmentId);
   }
 

@@ -64,11 +64,26 @@ export class AuthController {
 
   public async changePassword(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const { currentPassword, newPassword } = req.body;
-      if (!currentPassword || !newPassword || newPassword.length < 6) {
-        throw new AppError('Current password and a new password (min 6 chars) are required.', 400);
+      const { currentPassword, newPassword, confirmPassword } = req.body as {
+        currentPassword?: unknown;
+        newPassword?: unknown;
+        confirmPassword?: unknown;
+      };
+      if (typeof currentPassword !== 'string' || !currentPassword) {
+        throw new AppError('Current password is required.', 400);
       }
-      await authService.changePassword(req.user!.userId, currentPassword, newPassword);
+      if (typeof newPassword !== 'string' || !newPassword) {
+        throw new AppError('New password is required.', 400);
+      }
+      if (confirmPassword !== undefined && typeof confirmPassword !== 'string') {
+        throw new AppError('Confirm new password must be a string.', 400);
+      }
+      await authService.changePassword(
+        req.user!.userId,
+        currentPassword,
+        newPassword,
+        confirmPassword
+      );
       sendSuccess(res, { changed: true }, 'Password updated successfully');
     } catch (error) {
       next(error);

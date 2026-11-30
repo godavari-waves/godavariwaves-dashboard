@@ -22,15 +22,31 @@ import {
   Megaphone,
   TrendingUp,
   Building2,
-  Users,
   Search,
   Share2,
   FileText,
   Palette,
   Info,
 } from 'lucide-react';
+import { departmentService } from '../services/department.service';
+import { DepartmentName } from '../types/department.types';
 
 export const OrganizationStructureTree: React.FC = () => {
+  const depts = departmentService.getDepartments();
+  const getDeptInfo = (name: DepartmentName) => {
+    const found = depts.find((d) => d.name === name);
+    return {
+      count: found?.totalEmployees ?? 0,
+      leadName:
+        found && found.teamLeads.length > 0
+          ? found.teamLeads.map((l) => l.name).join(', ')
+          : 'Unassigned',
+    };
+  };
+  const sw = getDeptInfo('Software Development');
+  const dm = getDeptInfo('Digital Marketing');
+  const sales = getDeptInfo('Sales');
+  const admin = getDeptInfo('Administration');
   return (
     <div className="bg-white rounded-2xl border border-[#E5E7EB] p-6 shadow-xs mb-8">
       {/* Header */}
@@ -90,9 +106,9 @@ export const OrganizationStructureTree: React.FC = () => {
                 <Code2 className="w-4 h-4" />
               </div>
               <h5 className="font-bold text-xs text-slate-900">Software Development</h5>
-              <p className="text-[10px] text-slate-500">Lead: Rahul Sharma</p>
+              <p className="text-[10px] text-slate-500">Lead: {sw.leadName}</p>
               <span className="inline-block px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[10px] font-bold">
-                48 Members
+                {sw.count} Members
               </span>
             </div>
           </div>
@@ -105,9 +121,9 @@ export const OrganizationStructureTree: React.FC = () => {
                 <Megaphone className="w-4 h-4" />
               </div>
               <h5 className="font-bold text-xs text-slate-900">Digital Marketing</h5>
-              <p className="text-[10px] text-slate-500">Lead: Priya Patel</p>
+              <p className="text-[10px] text-slate-500">Lead: {dm.leadName}</p>
               <span className="inline-block px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 text-[10px] font-bold">
-                32 Members
+                {dm.count} Members
               </span>
 
               {/* Designations Sub-Tree for Digital Marketing */}
@@ -143,9 +159,9 @@ export const OrganizationStructureTree: React.FC = () => {
                 <TrendingUp className="w-4 h-4" />
               </div>
               <h5 className="font-bold text-xs text-slate-900">Sales</h5>
-              <p className="text-[10px] text-slate-500">Lead: Rajesh Verma</p>
+              <p className="text-[10px] text-slate-500">Lead: {sales.leadName}</p>
               <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold">
-                30 Members
+                {sales.count} Members
               </span>
             </div>
           </div>
@@ -158,9 +174,9 @@ export const OrganizationStructureTree: React.FC = () => {
                 <Building2 className="w-4 h-4" />
               </div>
               <h5 className="font-bold text-xs text-slate-900">Administration</h5>
-              <p className="text-[10px] text-slate-500">Lead: Sneha Rao</p>
+              <p className="text-[10px] text-slate-500">Lead: {admin.leadName}</p>
               <span className="inline-block px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 text-[10px] font-bold">
-                15 Members
+                {admin.count} Members
               </span>
             </div>
           </div>

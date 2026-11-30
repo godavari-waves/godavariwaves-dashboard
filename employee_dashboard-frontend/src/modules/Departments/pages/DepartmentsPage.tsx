@@ -151,9 +151,13 @@ export const DepartmentsPage: React.FC = () => {
     };
     loadData();
     void syncAndLoad();
+    const unsubDept = departmentService.subscribe(() => {
+      if (mounted) loadData();
+    });
     window.addEventListener('gw:hrms-sync', syncAndLoad);
     return () => {
       mounted = false;
+      unsubDept();
       window.removeEventListener('gw:hrms-sync', syncAndLoad);
     };
   }, []);
@@ -255,8 +259,33 @@ export const DepartmentsPage: React.FC = () => {
     setIsLeadProfileModalOpen(true);
   };
 
-  // Team Lead Assignment
-  const handleAssignTeamLead = (departmentId: string, employeeId: string) => {
+  // Team Lead Assignment (persisted to MySQL when backend department ID exists)
+  const handleAssignTeamLead = async (departmentId: string, employeeId: string) => {
+    const targetDept = departments.find((d) => d.id === departmentId);
+    const liveEmp = employeeService
+      .getEmployees()
+      .find((e) => e.id === employeeId || e.employeeId === employeeId);
+    const numericDeptId = targetDept?.backendId;
+    const numericEmpId = liveEmp ? Number(liveEmp.id) : Number(employeeId);
+
+    if (numericDeptId && Number.isFinite(numericEmpId) && numericEmpId > 0) {
+      try {
+        await departmentService.assignTeamLeadOnBackend(numericDeptId, numericEmpId);
+        await departmentService.syncFromBackend();
+        loadData();
+        showToast(
+          'Team Lead Assigned',
+          `${liveEmp ? `${liveEmp.firstName} ${liveEmp.lastName}` : 'Employee'} assigned as Team Lead.`,
+          'success'
+        );
+        return;
+      } catch (err: any) {
+        const msg = err?.response?.data?.message || err?.message || 'Unable to assign Team Lead.';
+        showToast('Assignment Error', msg, 'error');
+        return;
+      }
+    }
+
     const res = departmentService.assignTeamLead(departmentId, employeeId, 'Admin User');
     if (res.success) {
       loadData();
@@ -273,8 +302,40 @@ export const DepartmentsPage: React.FC = () => {
   };
 
   // Confirm Team Lead Removal
-  const handleConfirmRemoveLead = () => {
+  const handleConfirmRemoveLead = async () => {
     if (!leadToRemove) return;
+    const targetDept = departments.find((d) => d.id === leadToRemove.deptId);
+    const liveEmp = employeeService
+      .getEmployees()
+      .find(
+        (e) =>
+          e.employeeId === leadToRemove.lead.employeeId ||
+          e.companyEmail === leadToRemove.lead.companyEmail ||
+          e.id === leadToRemove.lead.employeeId
+      );
+    const numericDeptId = targetDept?.backendId;
+    const numericEmpId = liveEmp ? Number(liveEmp.id) : Number(leadToRemove.lead.employeeId);
+
+    if (numericDeptId && Number.isFinite(numericEmpId) && numericEmpId > 0) {
+      try {
+        await departmentService.removeTeamLeadOnBackend(numericDeptId, numericEmpId);
+        await departmentService.syncFromBackend();
+        loadData();
+        setIsRemoveConfirmOpen(false);
+        setLeadToRemove(null);
+        showToast(
+          'Team Lead Removed',
+          `${leadToRemove.lead.name} removed from Team Lead role.`,
+          'info'
+        );
+        return;
+      } catch (err: any) {
+        const msg = err?.response?.data?.message || err?.message || 'Unable to remove Team Lead.';
+        showToast('Removal Error', msg, 'error');
+        return;
+      }
+    }
+
     const res = departmentService.removeTeamLead(leadToRemove.deptId, leadToRemove.lead.id, 'Admin User');
     if (res.success) {
       loadData();

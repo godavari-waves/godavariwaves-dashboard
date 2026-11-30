@@ -212,9 +212,11 @@ export const EmployeeAttendancePage: React.FC = () => {
               <p className="text-[18px] font-bold text-[#2563EB] mt-1">
                 {workingDisplay}
                 <span className="block text-[12px] font-medium text-[#6B7280] mt-0.5">
-                  {todayRecord?.late_minutes
-                    ? `${formatLateDuration(todayRecord.late_minutes)} late`
-                    : 'On time'}
+                  {todayRecord?.clock_in
+                    ? todayRecord.late_minutes > 0
+                      ? `${formatLateDuration(todayRecord.late_minutes)} late`
+                      : '0 Hours 0 Minutes'
+                    : 'Not Checked In'}
                 </span>
               </p>
             </div>
@@ -308,7 +310,7 @@ export const EmployeeAttendancePage: React.FC = () => {
                         : formatWorkingDuration(r.working_minutes, r.working_hours, '0h 00m')}
                     </td>
                     <td className="px-6 py-4 text-[#6B7280]">
-                      {r.late_minutes ? formatLateDuration(r.late_minutes) : '0 Minutes'}
+                      {r.clock_in ? formatLateDuration(r.late_minutes || 0) : '—'}
                     </td>
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-2">

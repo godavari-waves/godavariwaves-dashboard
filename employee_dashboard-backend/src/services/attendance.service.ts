@@ -12,6 +12,7 @@ import {
   calculateLateMinutes,
   calculateWorkingDuration,
   determineAttendanceStatus,
+  determineClockInStatus,
   formatLateDuration,
 } from '../helpers/attendanceCalculator.helper';
 import { OFFICE_POLICY } from '../constants/officePolicy.constants';
@@ -39,8 +40,8 @@ export class AttendanceService {
 
     const now = new Date(); // Strictly server-side timestamp
     const policy = await this.getOfficePolicySettings();
-    const lateMinutes = calculateLateMinutes(now, policy.startTime, policy.gracePeriodMinutes);
-    const status = lateMinutes > 0 ? 'Late' : 'Present';
+    const lateMinutes = calculateLateMinutes(now, policy.startTime);
+    const status = determineClockInStatus(lateMinutes, policy.gracePeriodMinutes);
 
     let attendance: Attendance;
     if (existing) {
@@ -92,8 +93,8 @@ export class AttendanceService {
       event_type: 'ClockIn',
       title: status === 'Late' ? 'Clock In (Late Arrival)' : 'Clock In (Present)',
       description:
-        status === 'Late'
-          ? `Clocked in at ${timeStr} (${lateDuration} late)`
+        lateMinutes > 0
+          ? `Clocked in at ${timeStr} (${lateDuration} late, Status: ${status})`
           : `Clocked in on time at ${timeStr}`,
       new_value: status,
       performed_by: userId,
@@ -105,11 +106,13 @@ export class AttendanceService {
       'Clock In Recorded',
       status === 'Late'
         ? `You clocked in at ${timeStr}. Status: Late (${lateDuration}).`
+        : lateMinutes > 0
+        ? `You clocked in at ${timeStr}. Status: Present (${lateDuration} late within grace period).`
         : `You clocked in at ${timeStr}. Status: Present.`,
       '/employee/attendance'
     );
 
-    if (lateMinutes > 0) {
+    if (status === 'Late') {
       await notificationService.notifyAdmins(
         'Attendance',
         'Late Arrival Alert',
@@ -120,7 +123,7 @@ export class AttendanceService {
       await notificationService.notifyAdmins(
         'Attendance',
         'Employee Clock In',
-        `${emp?.full_name || 'An employee'} clocked in at ${timeStr}.`,
+        `${emp?.full_name || 'An employee'} clocked in at ${timeStr}${lateMinutes > 0 ? ` (${lateDuration} late, within grace period)` : ''}.`,
         '/attendance'
       );
     }
@@ -165,7 +168,12 @@ export class AttendanceService {
     const now = new Date(); // Strictly server-side timestamp
     const policy = await this.getOfficePolicySettings();
     const { workingMinutes, workingHours } = calculateWorkingDuration(new Date(attendance.clock_in), now);
-    const status = determineAttendanceStatus(attendance.late_minutes, workingHours, policy.halfDayHours);
+    const status = determineAttendanceStatus(
+      attendance.late_minutes,
+      workingHours,
+      policy.halfDayHours,
+      policy.gracePeriodMinutes
+    );
 
     attendance.clock_out = now;
     attendance.working_minutes = workingMinutes;
@@ -499,14 +507,19 @@ export class AttendanceService {
     let status: 'Present' | 'Late' | 'Half Day' | 'Absent' = 'Absent';
 
     if (clockIn) {
-      lateMinutes = calculateLateMinutes(clockIn, policy.startTime, policy.gracePeriodMinutes);
+      lateMinutes = calculateLateMinutes(clockIn, policy.startTime);
       if (clockOut) {
         const duration = calculateWorkingDuration(clockIn, clockOut);
         workingMinutes = duration.workingMinutes;
         workingHours = duration.workingHours;
-        status = determineAttendanceStatus(lateMinutes, workingHours, policy.halfDayHours);
+        status = determineAttendanceStatus(
+          lateMinutes,
+          workingHours,
+          policy.halfDayHours,
+          policy.gracePeriodMinutes
+        );
       } else {
-        status = lateMinutes > 0 ? 'Late' : 'Present';
+        status = determineClockInStatus(lateMinutes, policy.gracePeriodMinutes);
       }
     }
 

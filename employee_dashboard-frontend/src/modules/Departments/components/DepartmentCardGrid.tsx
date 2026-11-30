@@ -100,11 +100,11 @@ export const DepartmentCardGrid: React.FC<DepartmentCardGridProps> = ({
                 {dept.description}
               </p>
 
-              {/* Metric Highlights Pill: Total Employees | Team Leads | Active Projects */}
+              {/* Metric Highlights Pill: Staff | Leads | Work Active */}
               <div className="grid grid-cols-3 gap-3 bg-[#F8FAFC] border border-slate-100 rounded-xl p-3.5 mb-5 text-center">
                 <div>
                   <span className="text-[10px] font-semibold text-[#6B7280] block mb-0.5">
-                    Employees
+                    Staff
                   </span>
                   <span className="text-base font-extrabold text-[#111827] block">
                     {dept.totalEmployees}
@@ -116,7 +116,7 @@ export const DepartmentCardGrid: React.FC<DepartmentCardGridProps> = ({
 
                 <div className="border-x border-slate-200">
                   <span className="text-[10px] font-semibold text-[#6B7280] block mb-0.5">
-                    Team Leads
+                    Leads
                   </span>
                   <span className="text-base font-extrabold text-[#2563EB] block">
                     {dept.teamLeadCount}
@@ -128,13 +128,13 @@ export const DepartmentCardGrid: React.FC<DepartmentCardGridProps> = ({
 
                 <div>
                   <span className="text-[10px] font-semibold text-[#6B7280] block mb-0.5">
-                    Active Projects
+                    Work Active
                   </span>
                   <span className="text-base font-extrabold text-[#111827] block">
-                    {dept.activeProjectsCount}
+                    {dept.workActiveCount ?? activeCount}
                   </span>
                   <span className="text-[9px] text-slate-400 truncate block">
-                    {dept.activeProjectsLabel}
+                    Clocked In Today
                   </span>
                 </div>
               </div>
