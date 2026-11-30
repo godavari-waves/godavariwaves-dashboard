@@ -9,6 +9,7 @@ export interface AttendanceAttributes {
   working_minutes: number;
   working_hours: number;
   late_minutes: number;
+  late_duration: string;
   status: 'Present' | 'Absent' | 'Late' | 'Half Day' | 'On Leave';
   notes?: string | null;
   is_corrected: boolean;
@@ -25,6 +26,7 @@ export type AttendanceCreationAttributes = Optional<
   | 'working_minutes'
   | 'working_hours'
   | 'late_minutes'
+  | 'late_duration'
   | 'status'
   | 'notes'
   | 'is_corrected'
@@ -43,6 +45,7 @@ export class Attendance
   public working_minutes!: number;
   public working_hours!: number;
   public late_minutes!: number;
+  public late_duration!: string;
   public status!: 'Present' | 'Absent' | 'Late' | 'Half Day' | 'On Leave';
   public notes?: string | null;
   public is_corrected!: boolean;
@@ -61,6 +64,7 @@ export class Attendance
         working_minutes: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
         working_hours: { type: DataTypes.DECIMAL(5, 2), allowNull: false, defaultValue: 0 },
         late_minutes: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+        late_duration: { type: DataTypes.STRING(64), allowNull: false, defaultValue: '0 Minutes' },
         status: {
           type: DataTypes.ENUM('Present', 'Absent', 'Late', 'Half Day', 'On Leave'),
           allowNull: false,

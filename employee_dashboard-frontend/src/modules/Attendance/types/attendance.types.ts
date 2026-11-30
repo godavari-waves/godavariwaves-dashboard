@@ -31,6 +31,7 @@ export interface AttendanceRecord {
   logoutTime: string | null;
   workingMinutes: number;
   lateMinutes: number;
+  lateDuration?: string;
   status: AttendanceStatus;
   updatedAt: string;
 }
@@ -42,6 +43,7 @@ export interface AttendanceRow {
   logoutTime: string | null;
   workingMinutes: number;
   lateMinutes: number;
+  lateDuration?: string;
   status: AttendanceStatus;
   isOnline: boolean;
 }

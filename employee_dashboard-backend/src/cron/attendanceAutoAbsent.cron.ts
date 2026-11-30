@@ -1,7 +1,7 @@
 import cron from 'node-cron';
 import { Op } from 'sequelize';
 import { Attendance, Employee, EmployeeHistory, LeaveRequest, Holiday, Setting } from '../models';
-import { getTodayDateString, isWeekend } from '../utils/dateUtils.util';
+import { OFFICE_TIMEZONE, getTodayDateString, isWeekend } from '../utils/dateUtils.util';
 import { logger } from '../utils/logger.util';
 import notificationService from '../services/notification.service';
 import auditLogService from '../services/auditLog.service';
@@ -152,10 +152,14 @@ export const runAutoAbsentCheck = async (): Promise<number> => {
 };
 
 export const initAutoAbsentCron = () => {
-  cron.schedule('*/15 11-18 * * 1-6', async () => {
-    await runAutoAbsentCheck();
-  });
-  logger.info('Auto-absent cron job scheduled (11:00 AM - 6:30 PM).');
+  cron.schedule(
+    '*/15 11-18 * * 1-6',
+    async () => {
+      await runAutoAbsentCheck();
+    },
+    { timezone: OFFICE_TIMEZONE }
+  );
+  logger.info(`Auto-absent cron job scheduled (11:00 AM - 6:30 PM ${OFFICE_TIMEZONE}).`);
 };
 
 export default { runAutoAbsentCheck, initAutoAbsentCron };

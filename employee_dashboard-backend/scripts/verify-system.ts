@@ -119,16 +119,17 @@ const run = async () => {
   assert('RBAC: Employee without APPLY_LEAVE permission blocked (403)', invokeMiddleware(requirePermission(PERMISSIONS.APPLY_LEAVE), empWithoutPerm).statusCode === 403);
 
   // 4. Unit Tests: Attendance Calculator & Leave Date Utilities
-  const onTimeIn = new Date('2026-11-24T09:40:00');
-  const lateIn = new Date('2026-11-24T10:15:00');
-  const shiftOut = new Date('2026-11-24T18:30:00');
+  const onTimeIn = new Date('2026-11-24T09:40:00+05:30');
+  const lateIn = new Date('2026-11-24T10:15:00+05:30');
+  const shiftOut = new Date('2026-11-24T18:30:00+05:30');
   assert('Grace period (09:40 <= 09:45) calculates 10 late minutes from 09:30 AM', calculateLateMinutes(onTimeIn) === 10);
   assert('Late arrival (10:15) calculates 45 late minutes from 09:30 AM', calculateLateMinutes(lateIn) === 45);
   const dur = calculateWorkingDuration(onTimeIn, shiftOut);
   assert('Working hours calculated accurately', dur.workingHours > 8.5, `${dur.workingHours} hrs`);
-  assert('Half-day threshold detected (<4 hrs)', determineAttendanceStatus(0, 3.0) === 'Half Day');
-  assert('Grace period (15 mins) stays Present', determineAttendanceStatus(15, 8.0) === 'Present');
-  assert('Late status detected (>15 late mins)', determineAttendanceStatus(20, 8.0) === 'Late');
+  assert('Full day threshold detected (>=9 hrs -> Present)', determineAttendanceStatus(20, 9.0) === 'Present');
+  assert('Half-day threshold detected (4h30m - 8h59m -> Half Day)', determineAttendanceStatus(0, 5.0) === 'Half Day');
+  assert('Absent threshold detected (<4h30m -> Absent)', determineAttendanceStatus(0, 3.0) === 'Absent');
+  assert('Late status before clock-out detected (>15 late mins)', determineAttendanceStatus(20, null) === 'Late');
 
   const dates = getDateRange('2026-11-20', '2026-11-23');
   assert('Date range generation accurate', dates.length === 4);

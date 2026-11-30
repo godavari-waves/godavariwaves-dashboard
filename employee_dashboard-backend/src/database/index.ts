@@ -332,6 +332,18 @@ export const initializeDatabase = async (): Promise<void> => {
   );
   // Safe sync: alter:false, force:false — only creates missing tables, never drops or alters existing data
   await sequelize.sync({ alter: false, force: false });
+  // Safe additive column migration for attendance.late_duration
+  try {
+    const [cols] = await sequelize.query("SHOW COLUMNS FROM attendance LIKE 'late_duration'");
+    if (Array.isArray(cols) && cols.length === 0) {
+      await sequelize.query(
+        "ALTER TABLE attendance ADD COLUMN late_duration VARCHAR(64) NOT NULL DEFAULT '0 Minutes' AFTER late_minutes"
+      );
+      logger.info('Added attendance.late_duration column cleanly.');
+    }
+  } catch (err) {
+    logger.warn('Could not verify/add attendance.late_duration column:', err);
+  }
   logger.info('Sequelize models verified against MySQL 8.');
   await seedDefaultData();
   logger.info('Default reference records verified without overwriting existing data.');

@@ -38,7 +38,9 @@ export interface AttendanceRecord {
   clock_out?: string | null;
   working_minutes: number;
   working_hours: number;
+  working_duration?: string | null;
   late_minutes: number;
+  late_duration?: string | null;
   status: 'Present' | 'Absent' | 'Late' | 'Half Day' | 'On Leave';
   notes?: string | null;
   is_corrected: boolean;

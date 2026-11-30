@@ -3,7 +3,8 @@ export const OFFICE_POLICY = {
   lateAfter: '09:45',
   autoAbsentAfter: '11:00',
   officeEnd: '18:30',
-  halfDayMinimumMinutes: 240,
+  fullDayMinimumMinutes: 540,
+  halfDayMinimumMinutes: 270,
   liveRefreshMilliseconds: 5000,
 } as const;
 

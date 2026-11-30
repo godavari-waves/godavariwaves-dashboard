@@ -10,7 +10,7 @@ import {
 } from '../types/attendance.types';
 import { OFFICE_POLICY } from '../constants/attendance.constants';
 import { apiClient } from '../../../api/apiClient';
-import { formatLateDuration, formatTime12Hour } from '../../../helpers/attendance.helper';
+import { calculateLateMinutesFromClockIn, formatLateDuration, formatTime12Hour, formatWorkingDuration } from '../../../helpers/attendance.helper';
 
 const RECORDS_STORAGE_KEY = 'ems_admin_attendance_records_v3';
 const CORRECTIONS_STORAGE_KEY = 'ems_attendance_correction_requests_v3';
@@ -60,12 +60,15 @@ const calculateAttendance = (
     : 0;
 
   return {
-    status:
-      logoutTime && workingMinutes < OFFICE_POLICY.halfDayMinimumMinutes
+    status: logoutTime
+      ? workingMinutes >= OFFICE_POLICY.fullDayMinimumMinutes
+        ? 'Present'
+        : workingMinutes >= OFFICE_POLICY.halfDayMinimumMinutes
         ? 'Half Day'
-        : lateMinutes > graceMinutes
-        ? 'Late'
-        : 'Present',
+        : 'Absent'
+      : lateMinutes > graceMinutes
+      ? 'Late'
+      : 'Present',
     lateMinutes,
     workingMinutes,
   };
@@ -107,10 +110,15 @@ class AttendanceService {
   /**
    * Sync attendance records from live backend MySQL database (via Express /api/v1/attendance/admin/all)
    */
-  public async syncFromBackend(date?: string): Promise<void> {
+  public async syncFromBackend(date?: string, startDate?: string, endDate?: string): Promise<void> {
     try {
-      const params: Record<string, string> = {};
-      if (date) params.date = date;
+      const params: Record<string, string> = { limit: '500' };
+      if (startDate && endDate) {
+        params.startDate = startDate;
+        params.endDate = endDate;
+      } else if (date) {
+        params.date = date;
+      }
       const res = await apiClient.get('/attendance/admin/all', { params });
       const records = res.data?.data?.records;
       if (Array.isArray(records)) {
@@ -121,6 +129,14 @@ class AttendanceService {
               : r.clock_in && r.clock_out
               ? Math.max(0, Math.round((new Date(r.clock_out).getTime() - new Date(r.clock_in).getTime()) / 60000))
               : Math.round(Number(r.working_hours || 0) * 60);
+          const lateMinutes =
+            r.clock_in && !r.is_corrected && (r.late_minutes === undefined || r.late_minutes === null || Number(r.late_minutes) === 0)
+              ? calculateLateMinutesFromClockIn(r.clock_in, r.late_minutes)
+              : Math.max(0, Number(r.late_minutes || 0));
+          const lateDuration =
+            typeof r.late_duration === 'string' && r.late_duration.trim()
+              ? r.late_duration
+              : formatLateDuration(lateMinutes);
           return {
             id: String(r.id),
             employeeKey: String(r.employee_id),
@@ -128,17 +144,62 @@ class AttendanceService {
             loginTime: r.clock_in ? formatTime12Hour(r.clock_in, '') || null : null,
             logoutTime: r.clock_out ? formatTime12Hour(r.clock_out, '') || null : null,
             status: (r.status === 'Half-Day' ? 'Half Day' : r.status) as AttendanceStatus,
-            lateMinutes: Number(r.late_minutes || 0),
+            lateMinutes,
+            lateDuration,
             workingMinutes: workingMins,
             updatedAt: r.updatedAt || new Date().toISOString(),
           };
         });
 
-        this.writeArray(RECORDS_STORAGE_KEY, mappedRecords);
+        const existing = this.readArray<AttendanceRecord>(RECORDS_STORAGE_KEY);
+        const merged = new Map<string, AttendanceRecord>();
+        for (const item of existing) {
+          const matchesQuery =
+            (!date && !startDate) ||
+            (startDate && endDate && item.date >= startDate && item.date <= endDate) ||
+            (date && !startDate && item.date === date);
+          if (!matchesQuery) {
+            merged.set(`${item.employeeKey}:${item.date}`, item);
+          }
+        }
+        for (const rec of mappedRecords) {
+          merged.set(`${rec.employeeKey}:${rec.date}`, rec);
+        }
+
+        this.writeArray(RECORDS_STORAGE_KEY, Array.from(merged.values()));
         this.notifyListeners();
       }
     } catch (err) {
       console.warn('Backend attendance sync error:', err);
+    }
+  }
+
+  public async syncCorrectionsFromBackend(): Promise<AttendanceCorrectionRequest[]> {
+    try {
+      const res = await apiClient.get('/attendance-corrections/admin/all');
+      const raw = res.data?.data;
+      const list = Array.isArray(raw) ? raw : Array.isArray(raw?.records) ? raw.records : [];
+      const mapped: AttendanceCorrectionRequest[] = list.map((c: any) => ({
+        id: String(c.id),
+        employeeKey: String(c.employee_id),
+        date: c.attendance_date,
+        loginTime: c.requested_login_time
+          ? formatTime12Hour(c.requested_login_time, c.requested_login_time)
+          : null,
+        logoutTime: c.requested_logout_time
+          ? formatTime12Hour(c.requested_logout_time, c.requested_logout_time)
+          : null,
+        reason: c.reason || '',
+        status: c.status,
+        submittedAt: c.createdAt || new Date().toISOString(),
+        reviewedAt: c.reviewed_at || undefined,
+      }));
+      this.writeArray(CORRECTIONS_STORAGE_KEY, mapped);
+      this.notifyListeners();
+      return mapped;
+    } catch (err) {
+      console.warn('Backend attendance corrections sync error:', err);
+      return this.getCorrectionRequests();
     }
   }
 
@@ -202,6 +263,9 @@ class AttendanceService {
         logoutTime: record?.logoutTime ?? null,
         workingMinutes: record?.workingMinutes ?? calculated.workingMinutes,
         lateMinutes: record?.lateMinutes ?? calculated.lateMinutes,
+        lateDuration:
+          record?.lateDuration ||
+          formatLateDuration(record?.lateMinutes ?? calculated.lateMinutes),
         status,
         isOnline: Boolean(record?.loginTime && !record.logoutTime && date === today),
       };
@@ -270,16 +334,19 @@ class AttendanceService {
     loginTime: string | null,
     logoutTime: string | null
   ): AttendanceRecord {
+    const formattedLogin = loginTime ? formatTime12Hour(loginTime, loginTime) : null;
+    const formattedLogout = logoutTime ? formatTime12Hour(logoutTime, logoutTime) : null;
     const protectedStatus = this.getProtectedStatus(employee, date);
-    const calculated = calculateAttendance(loginTime, logoutTime);
+    const calculated = calculateAttendance(formattedLogin, formattedLogout);
     const record: AttendanceRecord = {
       id: `${employee.id}-${date}`,
       employeeKey: employee.id,
       date,
-      loginTime,
-      logoutTime,
+      loginTime: formattedLogin,
+      logoutTime: formattedLogout,
       workingMinutes: calculated.workingMinutes,
       lateMinutes: calculated.lateMinutes,
+      lateDuration: formatLateDuration(calculated.lateMinutes),
       status: protectedStatus || calculated.status,
       updatedAt: new Date().toISOString(),
     };
@@ -316,14 +383,16 @@ class AttendanceService {
     const employee = employeeService.getEmployeeById(employeeKey);
     if (!employee) return null;
 
-    const record = this.saveRecord(employee, date, loginTime || null, logoutTime || null);
+    const normalizedLogin = loginTime ? formatTime12Hour(loginTime, loginTime) : null;
+    const normalizedLogout = logoutTime ? formatTime12Hour(logoutTime, logoutTime) : null;
+    const record = this.saveRecord(employee, date, normalizedLogin, normalizedLogout);
     const corrections = this.getCorrectionRequests();
     corrections.unshift({
       id: `correction-${Date.now()}`,
       employeeKey,
       date,
-      loginTime: loginTime || null,
-      logoutTime: logoutTime || null,
+      loginTime: normalizedLogin,
+      logoutTime: normalizedLogout,
       reason,
       status: 'Approved',
       submittedAt: new Date().toISOString(),
@@ -333,7 +402,7 @@ class AttendanceService {
 
     notificationService.addNotification({
       title: 'Attendance Correction Approved',
-      description: `${employee.firstName} ${employee.lastName}'s attendance for ${date} was corrected. ${reason}`,
+      description: 'Your attendance correction has been approved and your attendance record has been updated successfully.',
       category: 'attendance',
       priority: 'medium',
       employeeName: `${employee.firstName} ${employee.lastName}`,
@@ -359,7 +428,7 @@ class AttendanceService {
     this.writeArray(CORRECTIONS_STORAGE_KEY, corrections);
     notificationService.addNotification({
       title: 'Attendance Correction Approved',
-      description: `${employee.firstName} ${employee.lastName}'s attendance correction was approved.`,
+      description: 'Your attendance correction has been approved and your attendance record has been updated successfully.',
       category: 'attendance',
       priority: 'medium',
       employeeName: `${employee.firstName} ${employee.lastName}`,
@@ -408,8 +477,8 @@ class AttendanceService {
       id: `correction-${Date.now()}`,
       employeeKey,
       date,
-      loginTime,
-      logoutTime,
+      loginTime: loginTime ? formatTime12Hour(loginTime, loginTime) : null,
+      logoutTime: logoutTime ? formatTime12Hour(logoutTime, logoutTime) : null,
       reason,
       status: 'Pending',
       submittedAt: new Date().toISOString(),
@@ -457,7 +526,7 @@ class AttendanceService {
 
   public formatWorkingHours(minutes: number): string {
     if (minutes <= 0) return '—';
-    return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, '0')}m`;
+    return formatWorkingDuration(minutes, 0, '—');
   }
 
   public formatMinutesAsTime(minutes: number): string {

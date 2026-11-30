@@ -23,7 +23,7 @@ import {
 } from '../models';
 import { AppError } from '../utils/appError.util';
 import { hashPassword } from '../utils/password.util';
-import { getTodayDateString, isWeekend } from '../utils/dateUtils.util';
+import { getOfficeDateParts, getTodayDateString, isWeekend } from '../utils/dateUtils.util';
 import {
   validateCompanyEmailFormat,
   validatePersonalEmailFormat,
@@ -35,6 +35,7 @@ import {
   PASSWORD_ERRORS,
 } from '../validators/employee.validator';
 import auditLogService from './auditLog.service';
+import attendanceService from './attendance.service';
 import departmentService from './department.service';
 import leaveService from './leave.service';
 import notificationService from './notification.service';
@@ -727,9 +728,11 @@ export class EmployeeService {
     const currentYear = new Date().getFullYear();
     const now = new Date();
 
+    const officeNow = getOfficeDateParts(now);
+
     // Ensure auto-absent rule is reflected if current time >= 11:00 AM on a working day
     let todayAttendance = await Attendance.findOne({ where: { employee_id: employeeId, date: today } });
-    if (!todayAttendance && (now.getHours() > 11 || (now.getHours() === 11 && now.getMinutes() >= 0))) {
+    if (!todayAttendance && (officeNow.hour > 11 || (officeNow.hour === 11 && officeNow.minute >= 0))) {
       let weekendDays = [0, 6];
       try {
         const weekendSetting = await Setting.findOne({ where: { key: 'weekend_days' } });
@@ -918,18 +921,21 @@ export class EmployeeService {
       .sort((a, b) => a.date.localeCompare(b.date))
       .slice(0, 6);
 
+    const serializedTodayAttendance = attendanceService.serializeAttendanceRecord(todayAttendance);
     return {
       employee,
       today,
       summary: {
-        todayAttendanceStatus: todayAttendance?.status || 'Not Checked In',
-        workingHours: Number(todayAttendance?.working_hours || 0),
+        todayAttendanceStatus: String(serializedTodayAttendance?.status || 'Not Checked In'),
+        workingHours: Number(serializedTodayAttendance?.working_hours || 0),
+        lateMinutes: Number(serializedTodayAttendance?.late_minutes || 0),
+        lateDuration: String(serializedTodayAttendance?.late_duration || '0 Minutes'),
         totalLeaveBalance,
         pendingTasksCount: pendingTasks.length,
         completedTasksCount: completedTasks.length,
         pendingWorkUpdatesCount,
       },
-      todayAttendance,
+      todayAttendance: serializedTodayAttendance,
       todayTasks: pendingTasks.slice(0, 6),
       leaveOverview: {
         balances: leaveBalances,

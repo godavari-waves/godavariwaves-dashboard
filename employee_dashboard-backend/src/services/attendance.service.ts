@@ -1,12 +1,14 @@
 import { Op } from 'sequelize';
 import ExcelJS from 'exceljs';
-import { Attendance, AttendanceLog, Employee, EmployeeHistory, Department, Setting, WorkUpdate } from '../models';
+import { Attendance, AttendanceLog, Employee, EmployeeHistory, Department, Setting, WorkUpdate, User } from '../models';
 import { AppError } from '../utils/appError.util';
 import {
   formatDateDisplay,
+  formatDateTime12Hour,
   formatTime12Hour,
   formatWorkingDurationText,
   getTodayDateString,
+  toTime24HHMMSS,
 } from '../utils/dateUtils.util';
 import {
   calculateLateMinutes,
@@ -24,10 +26,78 @@ export class AttendanceService {
   private async getOfficePolicySettings() {
     const rows = await Setting.findAll({ where: { group: 'office_policy' } });
     const map = new Map(rows.map((r) => [r.key, r.value]));
+    const parsedHalf = parseFloat(map.get('half_day_hours') || String(OFFICE_POLICY.HALF_DAY_HOURS));
+    const parsedFull = parseFloat(map.get('full_day_hours') || String(OFFICE_POLICY.FULL_DAY_HOURS));
     return {
       startTime: map.get('office_start_time') || OFFICE_POLICY.START_TIME,
       gracePeriodMinutes: parseInt(map.get('grace_period_minutes') || String(OFFICE_POLICY.GRACE_PERIOD_MINUTES), 10),
-      halfDayHours: parseFloat(map.get('half_day_hours') || String(OFFICE_POLICY.HALF_DAY_HOURS)),
+      halfDayHours: !Number.isNaN(parsedHalf) && parsedHalf !== 4 ? parsedHalf : OFFICE_POLICY.HALF_DAY_HOURS,
+      fullDayHours: !Number.isNaN(parsedFull) && parsedFull !== 8 ? parsedFull : OFFICE_POLICY.FULL_DAY_HOURS,
+    };
+  }
+
+  /**
+   * Ensure every serialized Attendance record always carries non-null late_minutes
+   * and non-empty formatted late_duration (recomputed in office timezone if stale).
+   */
+  public serializeAttendanceRecord(
+    record: Attendance | null,
+    policy?: { startTime: string; gracePeriodMinutes: number; halfDayHours: number; fullDayHours?: number }
+  ): Record<string, unknown> | null {
+    if (!record) return null;
+    const raw = record.toJSON() as unknown as Record<string, unknown>;
+    const startTime = policy?.startTime || OFFICE_POLICY.START_TIME;
+    const gracePeriod = policy?.gracePeriodMinutes ?? OFFICE_POLICY.GRACE_PERIOD_MINUTES;
+    const halfDayHours = policy?.halfDayHours ?? OFFICE_POLICY.HALF_DAY_HOURS;
+    const fullDayHours = policy?.fullDayHours ?? OFFICE_POLICY.FULL_DAY_HOURS;
+
+    let lateMinutes = Math.max(0, Number(raw.late_minutes || 0));
+    let workingMinutes = Math.max(0, Number(raw.working_minutes || 0));
+    let workingHours = Number(raw.working_hours || 0);
+    let status = String(raw.status || 'Not Checked In');
+
+    if (raw.clock_in) {
+      const clockInDate = new Date(String(raw.clock_in));
+      if (!isNaN(clockInDate.getTime())) {
+        const computedLate = calculateLateMinutes(clockInDate, startTime);
+        if (!raw.is_corrected && (lateMinutes === 0 || computedLate !== lateMinutes)) {
+          lateMinutes = computedLate;
+        }
+        if (raw.clock_out) {
+          const clockOutDate = new Date(String(raw.clock_out));
+          if (!isNaN(clockOutDate.getTime()) && workingMinutes === 0) {
+            const dur = calculateWorkingDuration(clockInDate, clockOutDate);
+            workingMinutes = dur.workingMinutes;
+            workingHours = dur.workingHours;
+          }
+          if (!raw.is_corrected) {
+            status = determineAttendanceStatus(
+              lateMinutes,
+              workingHours,
+              halfDayHours,
+              gracePeriod,
+              fullDayHours,
+              workingMinutes
+            );
+          }
+        } else if (!raw.is_corrected) {
+          status = determineClockInStatus(lateMinutes, gracePeriod);
+        }
+      }
+    }
+
+    const lateDuration = formatLateDuration(lateMinutes);
+    const workingDuration = formatWorkingDurationText(workingMinutes, workingHours);
+    return {
+      ...raw,
+      clock_in_formatted: raw.clock_in ? formatTime12Hour(raw.clock_in as Date | string) : '-',
+      clock_out_formatted: raw.clock_out ? formatTime12Hour(raw.clock_out as Date | string) : '-',
+      late_minutes: lateMinutes,
+      late_duration: lateDuration,
+      working_minutes: workingMinutes,
+      working_hours: workingHours,
+      working_duration: workingDuration,
+      status,
     };
   }
 
@@ -41,12 +111,14 @@ export class AttendanceService {
     const now = new Date(); // Strictly server-side timestamp
     const policy = await this.getOfficePolicySettings();
     const lateMinutes = calculateLateMinutes(now, policy.startTime);
+    const lateDuration = formatLateDuration(lateMinutes);
     const status = determineClockInStatus(lateMinutes, policy.gracePeriodMinutes);
 
     let attendance: Attendance;
     if (existing) {
       existing.clock_in = now;
       existing.late_minutes = lateMinutes;
+      existing.late_duration = lateDuration;
       existing.status = status;
       if (notes) existing.notes = notes;
       await existing.save();
@@ -57,6 +129,7 @@ export class AttendanceService {
         date: today,
         clock_in: now,
         late_minutes: lateMinutes,
+        late_duration: lateDuration,
         working_minutes: 0,
         working_hours: 0,
         status,
@@ -86,7 +159,6 @@ export class AttendanceService {
 
     const emp = await Employee.findByPk(employeeId);
     const timeStr = formatTime12Hour(now);
-    const lateDuration = formatLateDuration(lateMinutes);
 
     await EmployeeHistory.create({
       employee_id: employeeId,
@@ -128,8 +200,14 @@ export class AttendanceService {
       );
     }
 
-    emitHrmsSync('attendance', 'CLOCK_IN', { employeeId, date: today, status });
-    return attendance;
+    emitHrmsSync('attendance', 'CLOCK_IN', {
+      employeeId,
+      date: today,
+      status,
+      lateMinutes,
+      lateDuration,
+    });
+    return this.serializeAttendanceRecord(attendance, policy);
   }
 
   public async clockOut(employeeId: number, userId: number, ipAddress?: string, notes?: string) {
@@ -172,8 +250,11 @@ export class AttendanceService {
       attendance.late_minutes,
       workingHours,
       policy.halfDayHours,
-      policy.gracePeriodMinutes
+      policy.gracePeriodMinutes,
+      policy.fullDayHours,
+      workingMinutes
     );
+    const workingDurationText = formatWorkingDurationText(workingMinutes, workingHours);
 
     attendance.clock_out = now;
     attendance.working_minutes = workingMinutes;
@@ -207,8 +288,8 @@ export class AttendanceService {
       employee_id: employeeId,
       event_type: 'ClockOut',
       title: 'Clock Out Recorded',
-      description: `Clocked out at ${outTimeStr} (${workingHours} hrs worked, Status: ${status})`,
-      new_value: `${workingHours}h`,
+      description: `Clocked out at ${outTimeStr} (${workingDurationText} worked, Status: ${status})`,
+      new_value: `${workingDurationText} (${status})`,
       performed_by: userId,
     });
 
@@ -217,24 +298,28 @@ export class AttendanceService {
         employeeId,
         'Attendance',
         'Clock Out Recorded',
-        `You clocked out at ${outTimeStr}. Total working hours: ${workingHours}h.`,
+        `You clocked out at ${outTimeStr}. Working Hours: ${workingDurationText}. Status: ${status}.`,
         '/employee/attendance'
       ),
       notificationService.notifyAdmins(
         'Attendance',
         'Employee Clock Out',
-        `${emp?.full_name || 'An employee'} clocked out at ${outTimeStr} (${workingHours}h worked).`,
+        `${emp?.full_name || 'An employee'} clocked out at ${outTimeStr} (${workingDurationText} worked, Status: ${status}).`,
         '/attendance'
       ),
     ]);
 
-    emitHrmsSync('attendance', 'CLOCK_OUT', { employeeId, date: today, status, workingHours });
-    return attendance;
+    emitHrmsSync('attendance', 'CLOCK_OUT', { employeeId, date: today, status, workingHours, workingMinutes });
+    return this.serializeAttendanceRecord(attendance, policy);
   }
 
   public async getTodayAttendance(employeeId: number) {
     const today = getTodayDateString();
-    return Attendance.findOne({ where: { employee_id: employeeId, date: today } });
+    const [record, policy] = await Promise.all([
+      Attendance.findOne({ where: { employee_id: employeeId, date: today } }),
+      this.getOfficePolicySettings(),
+    ]);
+    return this.serializeAttendanceRecord(record, policy);
   }
 
   public async getHistory(
@@ -253,15 +338,18 @@ export class AttendanceService {
       where.date = dateFilter;
     }
 
-    const { rows, count } = await Attendance.findAndCountAll({
-      where,
-      order: [['date', 'DESC']],
-      offset: (page - 1) * limit,
-      limit,
-    });
+    const [{ rows, count }, policy] = await Promise.all([
+      Attendance.findAndCountAll({
+        where,
+        order: [['date', 'DESC']],
+        offset: (page - 1) * limit,
+        limit,
+      }),
+      this.getOfficePolicySettings(),
+    ]);
 
     return {
-      records: rows,
+      records: rows.map((r) => this.serializeAttendanceRecord(r, policy)),
       pagination: { total: count, page, limit, totalPages: Math.ceil(count / limit) },
     };
   }
@@ -272,13 +360,19 @@ export class AttendanceService {
     const startDate = `${year}-${m}-01`;
     const endDate = `${year}-${m}-${String(lastDay).padStart(2, '0')}`;
 
-    const records = await Attendance.findAll({
-      where: {
-        employee_id: employeeId,
-        date: { [Op.between]: [startDate, endDate] },
-      },
-      order: [['date', 'ASC']],
-    });
+    const [rawRecords, policy] = await Promise.all([
+      Attendance.findAll({
+        where: {
+          employee_id: employeeId,
+          date: { [Op.between]: [startDate, endDate] },
+        },
+        order: [['date', 'ASC']],
+      }),
+      this.getOfficePolicySettings(),
+    ]);
+    const records = rawRecords
+      .map((r) => this.serializeAttendanceRecord(r, policy))
+      .filter((r): r is Record<string, unknown> => Boolean(r));
 
     const summary = {
       present: records.filter((r) => r.status === 'Present').length,
@@ -428,7 +522,7 @@ export class AttendanceService {
     limit?: number;
   }) {
     const page = Math.max(1, Number(filters.page) || 1);
-    const limit = Math.min(100, Math.max(1, Number(filters.limit) || 30));
+    const limit = Math.min(500, Math.max(1, Number(filters.limit) || 100));
     const where: Record<string, unknown> = {};
 
     if (filters.date) where.date = filters.date;
@@ -441,24 +535,27 @@ export class AttendanceService {
     const empWhere: Record<string, unknown> = {};
     if (filters.departmentId) empWhere.department_id = filters.departmentId;
 
-    const { rows, count } = await Attendance.findAndCountAll({
-      where,
-      include: [
-        {
-          model: Employee,
-          as: 'employee',
-          where: Object.keys(empWhere).length ? empWhere : undefined,
-          attributes: ['id', 'employee_code', 'full_name', 'department_id', 'profile_picture'],
-          include: [{ model: Department, as: 'department', attributes: ['id', 'name'] }],
-        },
-      ],
-      order: [['date', 'DESC'], ['createdAt', 'DESC']],
-      offset: (page - 1) * limit,
-      limit,
-    });
+    const [{ rows, count }, policy] = await Promise.all([
+      Attendance.findAndCountAll({
+        where,
+        include: [
+          {
+            model: Employee,
+            as: 'employee',
+            where: Object.keys(empWhere).length ? empWhere : undefined,
+            attributes: ['id', 'employee_code', 'full_name', 'department_id', 'profile_picture'],
+            include: [{ model: Department, as: 'department', attributes: ['id', 'name'] }],
+          },
+        ],
+        order: [['date', 'DESC'], ['createdAt', 'DESC']],
+        offset: (page - 1) * limit,
+        limit,
+      }),
+      this.getOfficePolicySettings(),
+    ]);
 
     return {
-      records: rows,
+      records: rows.map((r) => this.serializeAttendanceRecord(r, policy)),
       pagination: { total: count, page, limit, totalPages: Math.ceil(count / limit) },
     };
   }
@@ -485,15 +582,17 @@ export class AttendanceService {
     let clockOut: Date | null = null;
 
     if (loginTime) {
-      const cleanTime = loginTime.length === 5 ? `${loginTime}:00` : loginTime;
-      clockIn = new Date(`${date}T${cleanTime}`);
-      if (isNaN(clockIn.getTime())) throw new AppError('Invalid login time format (expected HH:mm).', 400);
+      const cleanTime = toTime24HHMMSS(loginTime);
+      if (!cleanTime) throw new AppError('Invalid login time format.', 400);
+      clockIn = new Date(`${date}T${cleanTime}+05:30`);
+      if (isNaN(clockIn.getTime())) throw new AppError('Invalid login time format.', 400);
     }
 
     if (logoutTime) {
-      const cleanTime = logoutTime.length === 5 ? `${logoutTime}:00` : logoutTime;
-      clockOut = new Date(`${date}T${cleanTime}`);
-      if (isNaN(clockOut.getTime())) throw new AppError('Invalid logout time format (expected HH:mm).', 400);
+      const cleanTime = toTime24HHMMSS(logoutTime);
+      if (!cleanTime) throw new AppError('Invalid logout time format.', 400);
+      clockOut = new Date(`${date}T${cleanTime}+05:30`);
+      if (isNaN(clockOut.getTime())) throw new AppError('Invalid logout time format.', 400);
     }
 
     if (clockIn && clockOut && clockOut <= clockIn) {
@@ -516,20 +615,28 @@ export class AttendanceService {
           lateMinutes,
           workingHours,
           policy.halfDayHours,
-          policy.gracePeriodMinutes
+          policy.gracePeriodMinutes,
+          policy.fullDayHours,
+          workingMinutes
         );
       } else {
         status = determineClockInStatus(lateMinutes, policy.gracePeriodMinutes);
       }
     }
 
-    let record = await Attendance.findOne({ where: { employee_id: employeeId, date } });
+    const lateDuration = formatLateDuration(lateMinutes);
+    const existingRows = await Attendance.findAll({
+      where: { employee_id: employeeId, date },
+      order: [['id', 'ASC']],
+    });
+    let record = existingRows[0] || null;
     const oldState = record ? record.toJSON() : null;
 
     if (record) {
       record.clock_in = clockIn;
       record.clock_out = clockOut;
       record.late_minutes = lateMinutes;
+      record.late_duration = lateDuration;
       record.working_minutes = workingMinutes;
       record.working_hours = workingHours;
       record.status = status;
@@ -544,6 +651,7 @@ export class AttendanceService {
         clock_in: clockIn,
         clock_out: clockOut,
         late_minutes: lateMinutes,
+        late_duration: lateDuration,
         working_minutes: workingMinutes,
         working_hours: workingHours,
         status,
@@ -553,23 +661,86 @@ export class AttendanceService {
       });
     }
 
+    if (existingRows.length > 1) {
+      await Attendance.destroy({
+        where: { employee_id: employeeId, date, id: { [Op.ne]: record.id } },
+      });
+    }
+
+    const [adminEmp, adminUser] = await Promise.all([
+      Employee.findOne({ where: { user_id: adminUserId }, attributes: ['full_name'] }),
+      User.findByPk(adminUserId, { attributes: ['email'] }),
+    ]);
+    const adminName = adminEmp?.full_name || adminUser?.email || 'Admin';
+    const approvedAt = new Date();
+    const approvedAt12 = formatDateTime12Hour(approvedAt);
+    const originalClockIn12 = oldState?.clock_in ? formatTime12Hour(oldState.clock_in) : 'Not Recorded';
+    const originalClockOut12 = oldState?.clock_out ? formatTime12Hour(oldState.clock_out) : 'Not Recorded';
+    const correctedClockIn12 = clockIn ? formatTime12Hour(clockIn) : 'Not Recorded';
+    const correctedClockOut12 = clockOut ? formatTime12Hour(clockOut) : 'Not Recorded';
+    const workingDurationText = formatWorkingDurationText(workingMinutes, workingHours);
+
     await AttendanceLog.create({
       attendance_id: record.id,
       employee_id: employeeId,
       action: 'CORRECTION_APPLIED',
-      timestamp: new Date(),
-      metadata: JSON.stringify({ adminUserId, reason, oldState }),
+      timestamp: approvedAt,
+      metadata: JSON.stringify({
+        adminUserId,
+        adminName,
+        approvedAt: approvedAt12,
+        reason,
+        originalClockIn: originalClockIn12,
+        originalClockOut: originalClockOut12,
+        correctedClockIn: correctedClockIn12,
+        correctedClockOut: correctedClockOut12,
+        workingHours: workingDurationText,
+        lateDuration,
+        status,
+        oldState,
+      }),
     });
+
+    await EmployeeHistory.create({
+      employee_id: employeeId,
+      event_type: 'AttendanceCorrection',
+      title: `Attendance Corrected (${date})`,
+      description: `Updated by ${adminName} at ${approvedAt12}. Reason: ${reason || 'Admin correction'}`,
+      old_value: `${originalClockIn12} - ${originalClockOut12}`,
+      new_value: `${correctedClockIn12} - ${correctedClockOut12} (${status}, Working: ${workingDurationText}, Late: ${lateDuration})`,
+      performed_by: adminUserId,
+    });
+
+    await notificationService.notifyEmployee(
+      employeeId,
+      'AttendanceCorrection',
+      'Attendance Correction Approved',
+      'Your attendance correction has been approved and your attendance record has been updated successfully.',
+      '/employee/attendance-correction'
+    );
 
     await auditLogService.log({
       userId: adminUserId,
       action: 'ADMIN_ATTENDANCE_CORRECTION',
       entityType: 'Attendance',
       entityId: record.id,
-      newValues: { date, clock_in: clockIn, clock_out: clockOut, status, lateMinutes, workingHours },
+      newValues: {
+        date,
+        originalClockIn: originalClockIn12,
+        originalClockOut: originalClockOut12,
+        correctedClockIn: correctedClockIn12,
+        correctedClockOut: correctedClockOut12,
+        status,
+        lateDuration,
+        workingHours: workingDurationText,
+        reason,
+        adminName,
+        approvedAt: approvedAt12,
+      },
     });
 
-    return record;
+    emitHrmsSync('attendance', 'CORRECTED', { employeeId, date, status, lateMinutes, lateDuration });
+    return this.serializeAttendanceRecord(record, policy);
   }
 }
 

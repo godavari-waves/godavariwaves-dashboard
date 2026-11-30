@@ -1,14 +1,14 @@
 /**
  * Format late minutes as human-readable Late Duration.
  * Examples:
- * - 0 -> "0 Hours 0 Minutes"
+ * - 0 -> "0 Minutes"
  * - 5 -> "5 Minutes"
  * - 60 -> "1 Hour 0 Minutes"
  * - 172 -> "2 Hours 52 Minutes"
  */
 export const formatLateDuration = (lateMinutes: number): string => {
   const mins = Math.max(0, Math.round(Number(lateMinutes) || 0));
-  if (mins === 0) return '0 Hours 0 Minutes';
+  if (mins === 0) return '0 Minutes';
   const hours = Math.floor(mins / 60);
   const remMinutes = mins % 60;
   if (hours === 0) {
@@ -17,6 +17,34 @@ export const formatLateDuration = (lateMinutes: number): string => {
   const hrLabel = `${hours} ${hours === 1 ? 'Hour' : 'Hours'}`;
   const minLabel = `${remMinutes} ${remMinutes === 1 ? 'Minute' : 'Minutes'}`;
   return `${hrLabel} ${minLabel}`;
+};
+
+/**
+ * Compute late minutes from a Clock In timestamp relative to 09:30 AM (Asia/Kolkata),
+ * falling back cleanly to stored late_minutes if no valid timestamp is present.
+ */
+export const calculateLateMinutesFromClockIn = (
+  clockInIso?: string | null,
+  storedLateMinutes?: number | null,
+  officeStartTime = '09:30'
+): number => {
+  const fallback = Math.max(0, Math.round(Number(storedLateMinutes) || 0));
+  if (!clockInIso) return fallback;
+  const parsed = new Date(clockInIso);
+  if (Number.isNaN(parsed.getTime())) return fallback;
+
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(parsed);
+  const hour = parseInt(parts.find((p) => p.type === 'hour')?.value || '0', 10) % 24;
+  const minute = parseInt(parts.find((p) => p.type === 'minute')?.value || '0', 10);
+  const [startH, startM] = officeStartTime.split(':').map(Number);
+  const startMinutes = (startH || 9) * 60 + (startM || 30);
+  const clockInMinutes = hour * 60 + minute;
+  return clockInMinutes > startMinutes ? clockInMinutes - startMinutes : 0;
 };
 
 /**
@@ -103,7 +131,12 @@ export const formatDateDisplay = (dateStr?: string | null): string => {
 };
 
 /**
- * Format working duration consistently as "Xh YYm".
+ * Format working duration consistently in Hours and Minutes:
+ * - 545 -> "9 Hours 05 Minutes"
+ * - 540 -> "9 Hours 00 Minutes"
+ * - 270 -> "4 Hours 30 Minutes"
+ * - 80  -> "1 Hour 20 Minutes"
+ * - 45  -> "45 Minutes"
  */
 export const formatWorkingDuration = (
   workingMinutes?: number | null,
@@ -119,7 +152,13 @@ export const formatWorkingDuration = (
   if (mins <= 0) return fallback;
   const hrs = Math.floor(mins / 60);
   const rem = mins % 60;
-  return `${hrs}h ${String(rem).padStart(2, '0')}m`;
+  if (hrs === 0) {
+    return `${rem} ${rem === 1 ? 'Minute' : 'Minutes'}`;
+  }
+  const hrLabel = `${hrs} ${hrs === 1 ? 'Hour' : 'Hours'}`;
+  const minStr = String(rem).padStart(2, '0');
+  const minLabel = `${minStr} ${rem === 1 ? 'Minute' : 'Minutes'}`;
+  return `${hrLabel} ${minLabel}`;
 };
 
 /**

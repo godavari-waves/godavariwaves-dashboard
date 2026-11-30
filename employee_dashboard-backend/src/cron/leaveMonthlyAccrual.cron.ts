@@ -2,6 +2,7 @@ import cron from 'node-cron';
 import { Op } from 'sequelize';
 import { LeaveBalance, LeaveType } from '../models';
 import { logger } from '../utils/logger.util';
+import { OFFICE_TIMEZONE } from '../utils/dateUtils.util';
 
 /**
  * Automatically resets monthly leave balances on the 1st of every month:
@@ -60,10 +61,14 @@ export const resetMonthlyLeaveBalances = async (): Promise<number> => {
 
 export const initLeaveMonthlyResetCron = () => {
   // Run at 00:00 on day 1 of every month
-  cron.schedule('0 0 1 * *', async () => {
-    await resetMonthlyLeaveBalances();
-  });
-  logger.info('Monthly leave balance reset cron job scheduled (1st of every month at 00:00).');
+  cron.schedule(
+    '0 0 1 * *',
+    async () => {
+      await resetMonthlyLeaveBalances();
+    },
+    { timezone: OFFICE_TIMEZONE }
+  );
+  logger.info(`Monthly leave balance reset cron job scheduled (1st of every month at 00:00 ${OFFICE_TIMEZONE}).`);
 };
 
 export default { resetMonthlyLeaveBalances, initLeaveMonthlyResetCron };

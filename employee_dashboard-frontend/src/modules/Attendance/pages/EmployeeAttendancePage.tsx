@@ -8,6 +8,7 @@ import {
 import { apiClient, extractApiError } from '../../../api/apiClient';
 import { useToast } from '../../../providers/ToastProvider';
 import {
+  calculateLateMinutesFromClockIn,
   formatLateDuration,
   formatTime12Hour,
   formatWorkingDuration,
@@ -90,7 +91,10 @@ export const EmployeeAttendancePage: React.FC = () => {
   const handleClockIn = async () => {
     setActionLoading(true);
     try {
-      await apiClient.post('/attendance/clock-in');
+      const res = await apiClient.post('/attendance/clock-in');
+      if (res.data?.data) {
+        setTodayRecord(res.data.data);
+      }
       showToast('Clocked in successfully.', 'success');
       await fetchAll();
     } catch (err) {
@@ -103,7 +107,10 @@ export const EmployeeAttendancePage: React.FC = () => {
   const handleClockOut = async () => {
     setActionLoading(true);
     try {
-      await apiClient.post('/attendance/clock-out');
+      const res = await apiClient.post('/attendance/clock-out');
+      if (res.data?.data) {
+        setTodayRecord(res.data.data);
+      }
       showToast('Clocked out successfully.', 'success');
       await fetchAll();
     } catch (err) {
@@ -133,7 +140,10 @@ export const EmployeeAttendancePage: React.FC = () => {
         progress: progressPct,
         hours_spent: Number(todayRecord?.working_hours || 8),
       });
-      await apiClient.post('/attendance/clock-out');
+      const clockOutRes = await apiClient.post('/attendance/clock-out');
+      if (clockOutRes.data?.data) {
+        setTodayRecord(clockOutRes.data.data);
+      }
       showToast('Daily work update submitted and clocked out successfully.', 'success');
       setClockOutModalOpen(false);
       setWorkCompleted('');
@@ -165,10 +175,20 @@ export const EmployeeAttendancePage: React.FC = () => {
 
   if (loading) return <LoadingSpinner label="Loading attendance records..." />;
 
+  const effectiveTodayLateMinutes =
+    todayRecord?.clock_in && !todayRecord?.is_corrected && Number(todayRecord?.late_minutes || 0) === 0
+      ? calculateLateMinutesFromClockIn(todayRecord.clock_in, todayRecord.late_minutes)
+      : Number(todayRecord?.late_minutes || 0);
+  const todayLateDurationText =
+    todayRecord?.late_duration && effectiveTodayLateMinutes === Number(todayRecord?.late_minutes || 0)
+      ? todayRecord.late_duration
+      : formatLateDuration(effectiveTodayLateMinutes);
+
   const workingDisplay =
     todayRecord?.clock_in && !todayRecord?.clock_out
       ? formatWorkingTimer(todayRecord.clock_in, nowMs)
-      : `${Number(todayRecord?.working_hours || 0).toFixed(2)}h`;
+      : todayRecord?.working_duration ||
+        formatWorkingDuration(todayRecord?.working_minutes, todayRecord?.working_hours, '0 Minutes');
 
   return (
     <PageTransition className="space-y-6">
@@ -213,9 +233,9 @@ export const EmployeeAttendancePage: React.FC = () => {
                 {workingDisplay}
                 <span className="block text-[12px] font-medium text-[#6B7280] mt-0.5">
                   {todayRecord?.clock_in
-                    ? todayRecord.late_minutes > 0
-                      ? `${formatLateDuration(todayRecord.late_minutes)} late`
-                      : '0 Hours 0 Minutes'
+                    ? effectiveTodayLateMinutes > 0
+                      ? `${todayLateDurationText} late`
+                      : todayLateDurationText
                     : 'Not Checked In'}
                 </span>
               </p>
@@ -310,7 +330,14 @@ export const EmployeeAttendancePage: React.FC = () => {
                         : formatWorkingDuration(r.working_minutes, r.working_hours, '0h 00m')}
                     </td>
                     <td className="px-6 py-4 text-[#6B7280]">
-                      {r.clock_in ? formatLateDuration(r.late_minutes || 0) : '—'}
+                      {r.clock_in
+                        ? r.late_duration ||
+                          formatLateDuration(
+                            !r.is_corrected && Number(r.late_minutes || 0) === 0
+                              ? calculateLateMinutesFromClockIn(r.clock_in, r.late_minutes)
+                              : r.late_minutes || 0
+                          )
+                        : '—'}
                     </td>
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-2">

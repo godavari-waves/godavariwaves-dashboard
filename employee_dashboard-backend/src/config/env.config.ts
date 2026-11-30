@@ -12,6 +12,7 @@ export const envConfig = {
   port: parseInt(process.env.PORT || '5000', 10),
   nodeEnv: process.env.NODE_ENV || 'development',
   clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
+  timezone: process.env.APP_TIMEZONE || 'Asia/Kolkata',
   db: {
     dialect: (process.env.DB_DIALECT || 'mysql') as 'mysql',
     host: process.env.DB_HOST || '127.0.0.1',

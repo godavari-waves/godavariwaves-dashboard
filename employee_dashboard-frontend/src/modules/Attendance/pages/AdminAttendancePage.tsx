@@ -170,7 +170,7 @@ const AttendanceDrawer: React.FC<AttendanceDrawerProps> = ({ row, mode, onClose,
                     ['Login Time', formatTime12Hour(row.loginTime, '—')],
                     ['Logout Time', formatTime12Hour(row.logoutTime, '—')],
                     ['Working Hours', attendanceService.formatWorkingHours(row.workingMinutes)],
-                    ['Late Duration', row.loginTime ? formatLateDuration(row.lateMinutes) : '—'],
+                    ['Late Duration', row.loginTime ? (row.lateDuration || formatLateDuration(row.lateMinutes)) : '—'],
                     ['Status', row.status],
                   ].map(([label, value]) => (
                     <div key={label} className="rounded-xl border border-slate-200 p-3">
@@ -276,11 +276,11 @@ const CorrectionModal: React.FC<CorrectionModalProps> = ({ row, onClose, onSave 
         </div>
         <div className="grid grid-cols-2 gap-3">
           <label className="text-xs font-semibold text-slate-700">
-            Login Time
+            Login Time {loginTime ? <span className="ml-1 font-normal text-slate-500">({formatTime12Hour(loginTime, '')})</span> : null}
             <input type="time" value={loginTime} onChange={(event) => setLoginTime(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
           </label>
           <label className="text-xs font-semibold text-slate-700">
-            Logout Time
+            Logout Time {logoutTime ? <span className="ml-1 font-normal text-slate-500">({formatTime12Hour(logoutTime, '')})</span> : null}
             <input type="time" value={logoutTime} onChange={(event) => setLogoutTime(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
           </label>
         </div>
@@ -312,7 +312,10 @@ export const AdminAttendancePage: React.FC = () => {
   const [correctionRow, setCorrectionRow] = useState<AttendanceRow | null>(null);
   const [notice, setNotice] = useState('');
   const [reportType, setReportType] = useState('daily');
-  const { rows, correctionRequests } = useAttendance(selectedDate);
+  const dateRange = useMemo(() => getDateRange(selectedDate, dateScope), [selectedDate, dateScope]);
+  const rangeStart = dateScope === 'day' ? undefined : dateRange[0];
+  const rangeEnd = dateScope === 'day' ? undefined : dateRange[dateRange.length - 1];
+  const { rows, correctionRequests } = useAttendance(selectedDate, rangeStart, rangeEnd);
 
   const pendingCorrections = useMemo(
     () => correctionRequests.filter((request) => request.status === 'Pending'),
@@ -333,7 +336,7 @@ export const AdminAttendancePage: React.FC = () => {
       { key: 'late', label: 'Late Employees', count: count('Late'), description: 'Checked in after 9:45 AM' },
       { key: 'absent', label: 'Absent Employees', count: count('Absent'), description: 'No login by 11:00 AM' },
       { key: 'leave', label: 'Employees On Leave', count: count('On Leave'), description: 'Approved leave today' },
-      { key: 'half-day', label: 'Half Day Employees', count: count('Half Day'), description: 'Less than 4 working hours' },
+      { key: 'half-day', label: 'Half Day Employees', count: count('Half Day'), description: '4h 30m – 8h 59m worked' },
       { key: 'not-logged-in', label: 'Not Checked In', count: count('Not Logged In'), description: 'No clock-in recorded yet' },
       { key: 'corrections', label: 'Correction Requests', count: pendingCorrections.length, description: 'Awaiting admin review' },
     ];
@@ -343,7 +346,6 @@ export const AdminAttendancePage: React.FC = () => {
     }));
   }, [rows, pendingCorrections]);
 
-  const dateRange = useMemo(() => getDateRange(selectedDate, dateScope), [selectedDate, dateScope]);
   const rangeRows = useMemo(
     () =>
       dateScope === 'day'
@@ -504,7 +506,7 @@ export const AdminAttendancePage: React.FC = () => {
         reason,
       });
 
-      // 2. Also update local attendance service state in 12-hour format
+      // 2. Also update local attendance service state in 12-hour format and re-sync backend
       attendanceService.correctAttendance(
         row.employee.id,
         row.date,
@@ -512,6 +514,10 @@ export const AdminAttendancePage: React.FC = () => {
         logoutTime ? formatTime12Hour(logoutTime, logoutTime) : '',
         reason
       );
+      await Promise.all([
+        attendanceService.syncFromBackend(selectedDate, rangeStart, rangeEnd),
+        attendanceService.syncCorrectionsFromBackend(),
+      ]);
 
       setCorrectionRow(null);
       setSelectedDrawer(null);
@@ -527,6 +533,10 @@ export const AdminAttendancePage: React.FC = () => {
         await apiClient.patch(`/attendance-corrections/${request.id}/approve`);
       }
       attendanceService.approveCorrection(String(request.id));
+      await Promise.all([
+        attendanceService.syncFromBackend(selectedDate, rangeStart, rangeEnd),
+        attendanceService.syncCorrectionsFromBackend(),
+      ]);
       showNotice('Correction approved and attendance updated in database.');
     } catch (err) {
       showNotice(extractApiError(err, 'Failed to approve correction in database.'));
@@ -541,6 +551,7 @@ export const AdminAttendancePage: React.FC = () => {
         });
       }
       attendanceService.rejectCorrection(String(request.id));
+      await attendanceService.syncCorrectionsFromBackend();
       showNotice('Correction request rejected.');
     } catch (err) {
       showNotice(extractApiError(err, 'Failed to reject correction in database.'));

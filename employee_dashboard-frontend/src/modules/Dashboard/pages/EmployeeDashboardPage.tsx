@@ -17,7 +17,12 @@ import type { LucideIcon } from 'lucide-react';
 import { apiClient, extractApiError } from '../../../api/apiClient';
 import { useToast } from '../../../providers/ToastProvider';
 import { getAssetUrl } from '../../../config/env.config';
-import { formatLateDuration, formatWorkingTimer } from '../../../helpers/attendance.helper';
+import {
+  calculateLateMinutesFromClockIn,
+  formatLateDuration,
+  formatWorkingDuration,
+  formatWorkingTimer,
+} from '../../../helpers/attendance.helper';
 import {
   LoadingSpinner,
   Button,
@@ -166,7 +171,22 @@ export const EmployeeDashboardPage: React.FC = () => {
   const handleClockIn = useCallback(async () => {
     setClockLoading(true);
     try {
-      await apiClient.post('/attendance/clock-in');
+      const res = await apiClient.post('/attendance/clock-in');
+      const clockedInRecord = res.data?.data as AttendanceRecord | undefined;
+      if (clockedInRecord) {
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                todayAttendance: clockedInRecord,
+                summary: {
+                  ...prev.summary,
+                  todayAttendanceStatus: clockedInRecord.status,
+                },
+              }
+            : prev
+        );
+      }
       showToast('Clocked in successfully!', 'success');
       await loadDashboard();
     } catch (err) {
@@ -187,7 +207,23 @@ export const EmployeeDashboardPage: React.FC = () => {
 
     setClockLoading(true);
     try {
-      await apiClient.post('/attendance/clock-out');
+      const res = await apiClient.post('/attendance/clock-out');
+      const clockedOutRecord = res.data?.data as AttendanceRecord | undefined;
+      if (clockedOutRecord) {
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                todayAttendance: clockedOutRecord,
+                summary: {
+                  ...prev.summary,
+                  todayAttendanceStatus: clockedOutRecord.status,
+                  workingHours: Number(clockedOutRecord.working_hours || 0),
+                },
+              }
+            : prev
+        );
+      }
       showToast('Shift completed and clocked out successfully!', 'success');
       await loadDashboard();
     } catch (err) {
@@ -234,7 +270,23 @@ export const EmployeeDashboardPage: React.FC = () => {
       });
 
       // 2. Perform Clock-Out
-      await apiClient.post('/attendance/clock-out');
+      const clockOutRes = await apiClient.post('/attendance/clock-out');
+      const clockedOutRecord = clockOutRes.data?.data as AttendanceRecord | undefined;
+      if (clockedOutRecord) {
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                todayAttendance: clockedOutRecord,
+                summary: {
+                  ...prev.summary,
+                  todayAttendanceStatus: clockedOutRecord.status,
+                  workingHours: Number(clockedOutRecord.working_hours || 0),
+                },
+              }
+            : prev
+        );
+      }
 
       showToast('Daily work update submitted and clocked out successfully! Shift completed.', 'success');
       setIsClockOutModalOpen(false);
@@ -263,8 +315,23 @@ export const EmployeeDashboardPage: React.FC = () => {
     if (todayAttendance?.clock_in && !todayAttendance?.clock_out) {
       return formatWorkingTimer(todayAttendance.clock_in, nowMs);
     }
-    return `${Number(summary.workingHours || 0).toFixed(1)}h`;
-  }, [todayAttendance?.clock_in, todayAttendance?.clock_out, summary.workingHours, nowMs]);
+    return (
+      todayAttendance?.working_duration ||
+      formatWorkingDuration(
+        todayAttendance?.working_minutes,
+        todayAttendance?.working_hours ?? summary.workingHours,
+        '0 Minutes'
+      )
+    );
+  }, [
+    todayAttendance?.clock_in,
+    todayAttendance?.clock_out,
+    todayAttendance?.working_duration,
+    todayAttendance?.working_minutes,
+    todayAttendance?.working_hours,
+    summary.workingHours,
+    nowMs,
+  ]);
 
   const workspaceCards = useMemo<Array<{
     title: string;
@@ -316,6 +383,24 @@ export const EmployeeDashboardPage: React.FC = () => {
     },
   ], [liveWorkingHoursDisplay, todayAttendance?.clock_in, todayAttendance?.clock_out, summary.totalLeaveBalance, summary.pendingTasksCount, summary.completedTasksCount, summary.pendingWorkUpdatesCount]);
 
+  const effectiveLateMinutes = useMemo(() => {
+    const stored = Number(todayAttendance?.late_minutes || 0);
+    if (todayAttendance?.clock_in && !todayAttendance?.is_corrected && stored === 0) {
+      return calculateLateMinutesFromClockIn(todayAttendance.clock_in, stored);
+    }
+    return stored;
+  }, [todayAttendance?.clock_in, todayAttendance?.is_corrected, todayAttendance?.late_minutes]);
+
+  const lateDurationDisplay = useMemo(() => {
+    if (
+      todayAttendance?.late_duration &&
+      effectiveLateMinutes === Number(todayAttendance?.late_minutes || 0)
+    ) {
+      return todayAttendance.late_duration;
+    }
+    return formatLateDuration(effectiveLateMinutes);
+  }, [todayAttendance?.late_duration, todayAttendance?.late_minutes, effectiveLateMinutes]);
+
   const actionCards = useMemo<Array<{
     title: string;
     valueDisplay: string;
@@ -334,7 +419,7 @@ export const EmployeeDashboardPage: React.FC = () => {
     },
     {
       title: 'Late Duration Today',
-      valueDisplay: formatLateDuration(todayAttendance?.late_minutes || 0),
+      valueDisplay: lateDurationDisplay,
       description: 'Shift punctuality',
       icon: Clock3,
       tone: 'rose',
@@ -348,7 +433,7 @@ export const EmployeeDashboardPage: React.FC = () => {
       tone: 'blue',
       to: '/employee/notifications',
     },
-  ], [leaveOverview.pendingRequestsCount, todayAttendance?.late_minutes, notifications.unreadCount]);
+  ], [leaveOverview.pendingRequestsCount, lateDurationDisplay, notifications.unreadCount]);
 
   const renderStatCard = useCallback((card: {
     title: string;
@@ -548,7 +633,7 @@ export const EmployeeDashboardPage: React.FC = () => {
 
           <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4 text-xs text-slate-500">
             <span>Working Hours: <strong className="text-slate-800">{liveWorkingHoursDisplay}</strong></span>
-            <span>Late Duration: <strong className="text-slate-800">{formatLateDuration(todayAttendance?.late_minutes || 0)}</strong></span>
+            <span>Late Duration: <strong className="text-slate-800">{lateDurationDisplay}</strong></span>
           </div>
         </section>
 
