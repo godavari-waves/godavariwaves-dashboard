@@ -14,8 +14,6 @@ import {
 } from '../types/rolePermissions.types';
 import {
   APP_MODULES,
-  INITIAL_ACTIVITY_LOGS,
-  INITIAL_AUDIT_HISTORY,
   INITIAL_ROLES,
   buildAdminPermissions,
   buildDefaultEmployeePermissions,
@@ -263,9 +261,9 @@ class RolePermissionsService {
   public getActivityLogs(): ActivityLogItem[] {
     try {
       const stored = localStorage.getItem(ACTIVITY_STORAGE_KEY);
-      return stored ? JSON.parse(stored) : INITIAL_ACTIVITY_LOGS;
+      return stored ? JSON.parse(stored) : [];
     } catch {
-      return INITIAL_ACTIVITY_LOGS;
+      return [];
     }
   }
 
@@ -275,9 +273,9 @@ class RolePermissionsService {
   public getAuditHistory(): AuditHistoryItem[] {
     try {
       const stored = localStorage.getItem(AUDIT_STORAGE_KEY);
-      return stored ? JSON.parse(stored) : INITIAL_AUDIT_HISTORY;
+      return stored ? JSON.parse(stored) : [];
     } catch {
-      return INITIAL_AUDIT_HISTORY;
+      return [];
     }
   }
 

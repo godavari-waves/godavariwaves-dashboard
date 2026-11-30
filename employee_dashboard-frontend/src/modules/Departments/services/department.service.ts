@@ -13,7 +13,6 @@ import {
 } from '../types/department.types';
 import {
   INITIAL_DEPARTMENTS,
-  INITIAL_DEPARTMENT_ACTIVITIES,
   DEPARTMENT_ANALYTICS_DATA,
 } from '../constants/department.constants';
 import { employeeService } from '../../Employee/services/employee.service';
@@ -538,9 +537,9 @@ class DepartmentService {
   public getRecentActivities(): DepartmentActivity[] {
     try {
       const stored = localStorage.getItem(DEPT_ACTIVITIES_KEY);
-      return stored ? JSON.parse(stored) : INITIAL_DEPARTMENT_ACTIVITIES;
+      return stored ? JSON.parse(stored) : [];
     } catch {
-      return INITIAL_DEPARTMENT_ACTIVITIES;
+      return [];
     }
   }
 
