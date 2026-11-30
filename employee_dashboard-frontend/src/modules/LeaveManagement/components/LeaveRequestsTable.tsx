@@ -9,16 +9,51 @@ import {
   Paperclip,
   Calendar,
   AlertTriangle,
+  RotateCcw,
 } from 'lucide-react';
 import { LeaveRequest } from '../types/leave.types';
 import LeaveStatusBadge from './LeaveStatusBadge';
+import leaveService from '../services/leave.service';
 
 interface LeaveRequestsTableProps {
   requests: LeaveRequest[];
   onViewDetails: (request: LeaveRequest) => void;
   onApprove: (request: LeaveRequest) => void;
   onReject: (request: LeaveRequest) => void;
+  onRevoke?: (request: LeaveRequest) => void;
 }
+
+const getLeaveBalanceMetrics = (req: LeaveRequest) => {
+  if (req.monthlySummary) {
+    if (req.monthlySummary.isUnlimited) {
+      return {
+        usedDisplay: `Used: ${req.monthlySummary.emergencyUsed}`,
+        remainingDisplay: 'Unlimited',
+      };
+    }
+    return {
+      usedDisplay: `${req.monthlySummary.usedCount} / ${req.monthlySummary.monthlyLimit ?? 0}`,
+      remainingDisplay: `${req.monthlySummary.remainingBalance ?? 0}`,
+    };
+  }
+  const bal = leaveService.getEmployeeLeaveBalance(req.employeeId);
+  if (req.leaveType === 'Casual Leave') {
+    return {
+      usedDisplay: `${bal.casualLeaveUsedThisMonth} / 1`,
+      remainingDisplay: `${bal.casualLeaveRemainingThisMonth}`,
+    };
+  }
+  if (req.leaveType === 'Sick Leave') {
+    return {
+      usedDisplay: `${bal.sickLeaveUsedThisMonth} / 2`,
+      remainingDisplay: `${bal.sickLeaveRemainingThisMonth}`,
+    };
+  }
+  return {
+    usedDisplay: `Used: ${bal.emergencyLeaveAnnualUsed}`,
+    remainingDisplay: 'Unlimited',
+  };
+};
 
 type SortField = 'appliedDate' | 'startDate' | 'totalDays' | 'employeeName' | 'status';
 
@@ -27,6 +62,7 @@ export const LeaveRequestsTable: React.FC<LeaveRequestsTableProps> = ({
   onViewDetails,
   onApprove,
   onReject,
+  onRevoke,
 }) => {
   const [sortField, setSortField] = useState<SortField>('appliedDate');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
@@ -147,6 +183,8 @@ export const LeaveRequestsTable: React.FC<LeaveRequestsTableProps> = ({
                   <ArrowUpDown className="w-3 h-3 text-slate-400" />
                 </div>
               </th>
+              <th className="py-3 px-3 text-center">Used Leave</th>
+              <th className="py-3 px-3 text-center">Remaining</th>
               <th className="py-3 px-4">Approved By</th>
               <th className="py-3 px-4 text-right">Actions</th>
             </tr>
@@ -154,6 +192,8 @@ export const LeaveRequestsTable: React.FC<LeaveRequestsTableProps> = ({
           <tbody className="divide-y divide-slate-100 text-xs">
             {paginatedRequests.map((req) => {
               const isPending = req.status === 'Pending';
+              const isApproved = req.status === 'Approved';
+              const balMetrics = getLeaveBalanceMetrics(req);
 
               return (
                 <tr
@@ -244,6 +284,20 @@ export const LeaveRequestsTable: React.FC<LeaveRequestsTableProps> = ({
                     )}
                   </td>
 
+                  {/* Used Leave Count */}
+                  <td className="py-3 px-3 text-center">
+                    <span className="inline-block font-bold text-blue-700 bg-blue-50 border border-blue-100 px-2 py-0.5 rounded-md text-[11px]">
+                      {balMetrics.usedDisplay}
+                    </span>
+                  </td>
+
+                  {/* Remaining Leave Balance */}
+                  <td className="py-3 px-3 text-center">
+                    <span className="inline-block font-bold text-slate-800 bg-slate-100 px-2 py-0.5 rounded-md text-[11px]">
+                      {balMetrics.remainingDisplay}
+                    </span>
+                  </td>
+
                   {/* Approved By */}
                   <td className="py-3 px-4">
                     {req.status === 'Approved' ? (
@@ -295,6 +349,18 @@ export const LeaveRequestsTable: React.FC<LeaveRequestsTableProps> = ({
                           <X className="w-4 h-4" />
                         </button>
                       )}
+
+                      {/* Cancel/Revoke Approved Leave */}
+                      {isApproved && onRevoke && (
+                        <button
+                          type="button"
+                          onClick={() => onRevoke(req)}
+                          className="p-1.5 text-amber-600 hover:text-amber-700 hover:bg-amber-50 rounded-lg transition"
+                          title="Cancel Approved Leave & Restore Balance"
+                        >
+                          <RotateCcw className="w-4 h-4" />
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -306,7 +372,9 @@ export const LeaveRequestsTable: React.FC<LeaveRequestsTableProps> = ({
 
       {/* 2. Mobile Responsive Card List (Under 1024px) */}
       <div className="block lg:hidden divide-y divide-slate-100">
-        {paginatedRequests.map((req) => (
+        {paginatedRequests.map((req) => {
+          const balMetrics = getLeaveBalanceMetrics(req);
+          return (
           <div key={req.id} className="p-4 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
@@ -358,6 +426,12 @@ export const LeaveRequestsTable: React.FC<LeaveRequestsTableProps> = ({
                   {req.appliedDate}
                 </span>
               </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500 text-[11px]">Used / Remaining:</span>
+                <span className="font-bold text-blue-700 text-[11px]">
+                  {balMetrics.usedDisplay} (Rem: {balMetrics.remainingDisplay})
+                </span>
+              </div>
             </div>
 
             {/* Mobile Actions */}
@@ -390,9 +464,20 @@ export const LeaveRequestsTable: React.FC<LeaveRequestsTableProps> = ({
                   </button>
                 </>
               )}
+              {req.status === 'Approved' && onRevoke && (
+                <button
+                  type="button"
+                  onClick={() => onRevoke(req)}
+                  className="px-3 py-1.5 text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition inline-flex items-center gap-1"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Revoke</span>
+                </button>
+              )}
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* 3. Pagination Footer */}

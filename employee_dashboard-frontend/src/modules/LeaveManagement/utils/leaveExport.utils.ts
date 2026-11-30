@@ -4,6 +4,26 @@
  */
 
 import { LeaveRequest } from '../types/leave.types';
+import leaveService from '../services/leave.service';
+
+const getLeaveBalanceExportText = (r: LeaveRequest): { used: string; remaining: string } => {
+  if (r.monthlySummary) {
+    return r.monthlySummary.isUnlimited
+      ? { used: `Used: ${r.monthlySummary.emergencyUsed}`, remaining: 'Unlimited' }
+      : {
+          used: `${r.monthlySummary.usedCount} / ${r.monthlySummary.monthlyLimit ?? 0}`,
+          remaining: `${r.monthlySummary.remainingBalance ?? 0}`,
+        };
+  }
+  const bal = leaveService.getEmployeeLeaveBalance(r.employeeId);
+  if (r.leaveType === 'Casual Leave') {
+    return { used: `${bal.casualLeaveUsedThisMonth} / 1`, remaining: `${bal.casualLeaveRemainingThisMonth}` };
+  }
+  if (r.leaveType === 'Sick Leave') {
+    return { used: `${bal.sickLeaveUsedThisMonth} / 2`, remaining: `${bal.sickLeaveRemainingThisMonth}` };
+  }
+  return { used: `Used: ${bal.emergencyLeaveAnnualUsed}`, remaining: 'Unlimited' };
+};
 
 export const exportLeaveToExcel = (
   requests: LeaveRequest[],
@@ -21,6 +41,8 @@ export const exportLeaveToExcel = (
     'Start Date',
     'End Date',
     'Total Days',
+    'Used Leave Count',
+    'Remaining Leave Balance',
     'Applied Date',
     'Status',
     'Approved/Rejected By',
@@ -30,26 +52,31 @@ export const exportLeaveToExcel = (
     'Admin Override Applied',
   ];
 
-  const rows = requests.map((r) => [
-    `"${r.id}"`,
-    `"${r.employeeId}"`,
-    `"${r.employeeName}"`,
-    `"${r.department}"`,
-    `"${r.designation}"`,
-    `"${r.companyEmail}"`,
-    `"${r.mobileNumber}"`,
-    `"${r.leaveType}"`,
-    `"${r.startDate}"`,
-    `"${r.endDate}"`,
-    r.totalDays,
-    `"${r.appliedDate}"`,
-    `"${r.status}"`,
-    `"${r.approvedBy || r.rejectedBy || '-'}"`,
-    `"${r.approvedAt || r.rejectedAt || '-'}"`,
-    `"${(r.reason || '').replace(/"/g, '""')}"`,
-    `"${(r.rejectionReason || r.overrideReason || '').replace(/"/g, '""')}"`,
-    `"${r.isOverridden ? 'YES' : 'NO'}"`,
-  ]);
+  const rows = requests.map((r) => {
+    const bal = getLeaveBalanceExportText(r);
+    return [
+      `"${r.id}"`,
+      `"${r.employeeId}"`,
+      `"${r.employeeName}"`,
+      `"${r.department}"`,
+      `"${r.designation}"`,
+      `"${r.companyEmail}"`,
+      `"${r.mobileNumber}"`,
+      `"${r.leaveType}"`,
+      `"${r.startDate}"`,
+      `"${r.endDate}"`,
+      r.totalDays,
+      `"${bal.used}"`,
+      `"${bal.remaining}"`,
+      `"${r.appliedDate}"`,
+      `"${r.status}"`,
+      `"${r.approvedBy || r.rejectedBy || '-'}"`,
+      `"${r.approvedAt || r.rejectedAt || '-'}"`,
+      `"${(r.reason || '').replace(/"/g, '""')}"`,
+      `"${(r.rejectionReason || r.overrideReason || '').replace(/"/g, '""')}"`,
+      `"${r.isOverridden ? 'YES' : 'NO'}"`,
+    ];
+  });
 
   const csvContent =
     '\uFEFF' +
@@ -243,14 +270,17 @@ export const exportLeaveToPDF = (
               <th>Leave Type</th>
               <th>Dates</th>
               <th>Days</th>
+              <th>Used</th>
+              <th>Remaining</th>
               <th>Status</th>
               <th>Approved/Rejected By</th>
             </tr>
           </thead>
           <tbody>
             ${requests
-              .map(
-                (r) => `
+              .map((r) => {
+                const bal = getLeaveBalanceExportText(r);
+                return `
               <tr>
                 <td style="font-family: monospace; font-weight: 600;">${r.id}</td>
                 <td><strong>${r.employeeName}</strong><br/><span style="font-size: 9px; color: #64748b;">${r.employeeId}</span></td>
@@ -259,6 +289,8 @@ export const exportLeaveToPDF = (
                 <td>${r.leaveType}</td>
                 <td>${r.startDate} to ${r.endDate}</td>
                 <td style="text-align: center; font-weight: 700;">${r.totalDays}d</td>
+                <td style="text-align: center; font-weight: 700; color: #1d4ed8;">${bal.used}</td>
+                <td style="text-align: center; font-weight: 700;">${bal.remaining}</td>
                 <td>
                   <span class="badge ${
                     r.status === 'Approved'
@@ -272,8 +304,8 @@ export const exportLeaveToPDF = (
                 </td>
                 <td>${r.approvedBy || r.rejectedBy || '-'}</td>
               </tr>
-            `
-              )
+            `;
+              })
               .join('')}
           </tbody>
         </table>

@@ -95,6 +95,10 @@ export interface LeaveBalanceItem {
   monthly_limit?: number | null;
   is_unlimited?: boolean;
   requires_admin_approval?: boolean;
+  monthly_casual_used?: number;
+  monthly_sick_used?: number;
+  emergency_leave_used?: number;
+  total_leave_balance?: number;
   emergency_history?: Array<{
     id: number;
     start_date: string;

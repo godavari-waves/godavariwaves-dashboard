@@ -139,6 +139,31 @@ export class LeaveController {
       next(error);
     }
   }
+
+  public async revokeLeave(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const result = await leaveService.adminRevokeLeave(
+        Number(req.params.id),
+        req.user!.userId,
+        req.body?.reason
+      );
+      sendSuccess(res, result, 'Approved leave cancelled and balance restored');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async getEmployeeBalancesAdmin(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const now = new Date();
+      const year = req.query.year ? Number(req.query.year) : now.getFullYear();
+      const month = req.query.month ? Number(req.query.month) : now.getMonth() + 1;
+      const data = await leaveService.getEmployeeBalances(Number(req.params.employeeId), year, month);
+      sendSuccess(res, data, 'Employee leave balances retrieved');
+    } catch (error) {
+      next(error);
+    }
+  }
 }
 
 export default new LeaveController();

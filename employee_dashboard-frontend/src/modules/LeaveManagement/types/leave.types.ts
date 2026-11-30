@@ -5,13 +5,28 @@
 
 export type LeaveType = 'Casual Leave' | 'Sick Leave' | 'Emergency Leave';
 
-export type LeaveStatus = 'Pending' | 'Approved' | 'Rejected';
+export type LeaveStatus = 'Pending' | 'Approved' | 'Rejected' | 'Cancelled';
 
 export interface LeaveAttachment {
   name: string;
   url: string;
   size: string;
   uploadedAt: string;
+}
+
+export interface LeaveMonthlySummary {
+  usedCount: number;
+  monthlyLimit: number | null;
+  remainingBalance: number | null;
+  isUnlimited: boolean;
+  casualUsed: number;
+  casualLimit: number;
+  casualRemaining: number;
+  sickUsed: number;
+  sickLimit: number;
+  sickRemaining: number;
+  emergencyUsed: number;
+  totalLeaveBalance: number;
 }
 
 export interface LeaveRequest {
@@ -39,6 +54,7 @@ export interface LeaveRequest {
   teamId?: string;
   isOverridden?: boolean;
   overrideReason?: string;
+  monthlySummary?: LeaveMonthlySummary;
 }
 
 export interface EmergencyLeaveRecord {

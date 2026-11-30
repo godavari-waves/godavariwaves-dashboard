@@ -143,9 +143,11 @@ class LeaveService {
           status: item.status,
           rejectionReason: item.rejection_reason || undefined,
           employeePhoto: item.employee?.profile_picture ? (getAssetUrl(item.employee.profile_picture) || undefined) : undefined,
+          monthlySummary: item.monthlySummary || undefined,
         }));
 
         this.requests = backendRequests;
+        this.rebuildBalancesFromRequests();
         this.saveRequests();
         return this.getLeaveRequests();
       }
@@ -153,6 +155,102 @@ class LeaveService {
       console.warn('Failed to sync leaves from backend:', err);
     }
     return this.getLeaveRequests();
+  }
+
+  private rebuildBalancesFromRequests(): void {
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const currentMonth = now.getMonth() + 1;
+    const monthPrefix = `${currentYear}-${String(currentMonth).padStart(2, '0')}`;
+    const yearPrefix = `${currentYear}-`;
+
+    const empIds = new Set<string>([
+      ...Object.keys(this.balances),
+      ...this.requests.map((r) => r.employeeId),
+    ]);
+
+    const rebuilt: Record<string, LeaveBalance> = {};
+
+    empIds.forEach((empId) => {
+      const empRequests = this.requests.filter((r) => r.employeeId === empId);
+      const firstReq = empRequests[0];
+      const existing = this.balances[empId];
+      const backendSummary = firstReq?.monthlySummary;
+
+      const approvedThisMonthCL = empRequests
+        .filter(
+          (r) =>
+            r.status === 'Approved' &&
+            r.leaveType === 'Casual Leave' &&
+            r.startDate.startsWith(monthPrefix)
+        )
+        .reduce((sum, r) => sum + Number(r.totalDays || 1), 0);
+
+      const approvedThisMonthSL = empRequests
+        .filter(
+          (r) =>
+            r.status === 'Approved' &&
+            r.leaveType === 'Sick Leave' &&
+            r.startDate.startsWith(monthPrefix)
+        )
+        .reduce((sum, r) => sum + Number(r.totalDays || 1), 0);
+
+      const approvedYearCL = empRequests
+        .filter(
+          (r) =>
+            r.status === 'Approved' &&
+            r.leaveType === 'Casual Leave' &&
+            r.startDate.startsWith(yearPrefix)
+        )
+        .reduce((sum, r) => sum + Number(r.totalDays || 1), 0);
+
+      const approvedYearSL = empRequests
+        .filter(
+          (r) =>
+            r.status === 'Approved' &&
+            r.leaveType === 'Sick Leave' &&
+            r.startDate.startsWith(yearPrefix)
+        )
+        .reduce((sum, r) => sum + Number(r.totalDays || 1), 0);
+
+      const approvedEmergency = empRequests.filter(
+        (r) => r.status === 'Approved' && r.leaveType === 'Emergency Leave'
+      );
+
+      const casualUsed = backendSummary ? Number(backendSummary.casualUsed) : approvedThisMonthCL;
+      const sickUsed = backendSummary ? Number(backendSummary.sickUsed) : approvedThisMonthSL;
+      const emergencyUsed = backendSummary
+        ? Number(backendSummary.emergencyUsed)
+        : approvedEmergency.reduce((sum, r) => sum + Number(r.totalDays || 1), 0);
+
+      rebuilt[empId] = {
+        employeeId: empId,
+        employeeName: firstReq?.employeeName || existing?.employeeName || 'Employee',
+        department: firstReq?.department || existing?.department || 'General',
+        designation: firstReq?.designation || existing?.designation || 'Staff',
+        month: currentMonth,
+        year: currentYear,
+        casualLeaveUsedThisMonth: casualUsed,
+        casualLeaveRemainingThisMonth: Math.max(0, 1 - casualUsed),
+        casualLeaveAnnualUsed: approvedYearCL,
+        casualLeaveAnnualTotal: 12,
+        sickLeaveUsedThisMonth: sickUsed,
+        sickLeaveRemainingThisMonth: Math.max(0, 2 - sickUsed),
+        sickLeaveAnnualUsed: approvedYearSL,
+        sickLeaveAnnualTotal: 24,
+        emergencyLeaveAnnualUsed: emergencyUsed,
+        emergencyLeaveHistory: approvedEmergency.map((r) => ({
+          id: String(r.id),
+          date: r.startDate,
+          totalDays: r.totalDays,
+          reason: r.reason,
+          approvedBy: r.approvedBy || 'Admin',
+        })),
+      };
+    });
+
+    this.balances = rebuilt;
+    this.saveBalances();
   }
 
   /**
@@ -186,7 +284,7 @@ class LeaveService {
 
     // Upcoming leaves (Approved or Pending where start date is strictly after today)
     const upcomingLeaves = this.requests.filter(
-      (r) => r.status !== 'Rejected' && r.startDate > today
+      (r) => (r.status === 'Approved' || r.status === 'Pending') && r.startDate > today
     ).length;
 
     return {
@@ -306,18 +404,26 @@ class LeaveService {
     };
 
     this.requests[index] = updatedRequest;
+    this.rebuildBalancesFromRequests();
     this.saveRequests();
 
     // Call backend API if request originates from MySQL
     const numericId = Number(id);
     if (!Number.isNaN(numericId) && numericId > 0) {
-      void apiClient.patch(`/leaves/${numericId}/approve`).catch((err) => {
-        console.warn('Backend approve sync failed:', err);
-      });
+      void apiClient
+        .patch(`/leaves/${numericId}/approve`)
+        .then(() => {
+          void this.syncFromBackend();
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('gw:hrms-sync', { detail: { module: 'leave', action: 'APPROVED' } }));
+          }
+        })
+        .catch((err) => {
+          console.warn('Backend approve sync failed:', err);
+        });
+    } else if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('gw:hrms-sync', { detail: { module: 'leave', action: 'APPROVED' } }));
     }
-
-    // Automatically update leave balance
-    this.deductLeaveBalance(req.employeeId, req.leaveType, req.totalDays, req.startDate, adminName, req.reason);
 
     // Business Rule: Automatically update Attendance module as "On Leave"
     // Exempting employee from 11:00 AM absent mark
@@ -384,14 +490,25 @@ class LeaveService {
     };
 
     this.requests[index] = updatedRequest;
+    this.rebuildBalancesFromRequests();
     this.saveRequests();
 
     // Call backend API if request originates from MySQL
     const numericId = Number(id);
     if (!Number.isNaN(numericId) && numericId > 0) {
-      void apiClient.patch(`/leaves/${numericId}/reject`, { rejection_reason: reason.trim() }).catch((err) => {
-        console.warn('Backend reject sync failed:', err);
-      });
+      void apiClient
+        .patch(`/leaves/${numericId}/reject`, { rejection_reason: reason.trim() })
+        .then(() => {
+          void this.syncFromBackend();
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('gw:hrms-sync', { detail: { module: 'leave', action: 'REJECTED' } }));
+          }
+        })
+        .catch((err) => {
+          console.warn('Backend reject sync failed:', err);
+        });
+    } else if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('gw:hrms-sync', { detail: { module: 'leave', action: 'REJECTED' } }));
     }
 
     // Record in Audit Log
@@ -424,59 +541,6 @@ class LeaveService {
   }
 
   /**
-   * Deduct balance on approval
-   */
-  private deductLeaveBalance(
-    employeeId: string,
-    type: string,
-    days: number,
-    date: string,
-    approvedBy: string,
-    reason: string
-  ): void {
-    let balance = this.balances[employeeId];
-    if (!balance) {
-      balance = this.getEmployeeLeaveBalance(employeeId);
-    }
-
-    if (type === 'Casual Leave') {
-      const used = balance.casualLeaveUsedThisMonth + days;
-      balance = {
-        ...balance,
-        casualLeaveUsedThisMonth: used,
-        casualLeaveRemainingThisMonth: Math.max(0, 1 - used),
-        casualLeaveAnnualUsed: balance.casualLeaveAnnualUsed + days,
-      };
-    } else if (type === 'Sick Leave') {
-      const used = balance.sickLeaveUsedThisMonth + days;
-      balance = {
-        ...balance,
-        sickLeaveUsedThisMonth: used,
-        sickLeaveRemainingThisMonth: Math.max(0, 2 - used),
-        sickLeaveAnnualUsed: balance.sickLeaveAnnualUsed + days,
-      };
-    } else if (type === 'Emergency Leave') {
-      balance = {
-        ...balance,
-        emergencyLeaveAnnualUsed: balance.emergencyLeaveAnnualUsed + 1,
-        emergencyLeaveHistory: [
-          {
-            id: `emg-${Date.now()}`,
-            date,
-            totalDays: days,
-            reason,
-            approvedBy,
-          },
-          ...balance.emergencyLeaveHistory,
-        ],
-      };
-    }
-
-    this.balances[employeeId] = balance;
-    this.saveBalances();
-  }
-
-  /**
    * Sync with Attendance module:
    * Marks employee as "On Leave", exempting them from absent status at 11:00 AM.
    */
@@ -506,39 +570,65 @@ class LeaveService {
   }
 
   /**
-   * Retrieve employee leave balance (automatically resets monthly counters at month rollover)
+   * Cancel or revoke an already-approved leave request and restore leave balance immediately
+   */
+  public async revokeApprovedLeaveRequest(
+    id: string,
+    adminName: string = 'Admin User',
+    reason: string = 'Cancelled/Revoked by Admin'
+  ): Promise<{ success: boolean; message: string }> {
+    const index = this.requests.findIndex((r) => r.id === id);
+    if (index === -1) {
+      return { success: false, message: 'Leave request not found.' };
+    }
+    const req = this.requests[index];
+    if (req.status !== 'Approved') {
+      return { success: false, message: 'Only approved leaves can be cancelled or revoked.' };
+    }
+
+    const numericId = Number(id);
+    if (!Number.isNaN(numericId) && numericId > 0) {
+      await apiClient.patch(`/leaves/${numericId}/revoke`, { reason });
+    }
+
+    this.requests[index] = {
+      ...req,
+      status: 'Cancelled',
+      rejectedBy: adminName,
+      rejectionReason: reason,
+    };
+    this.rebuildBalancesFromRequests();
+    this.saveRequests();
+
+    if (!Number.isNaN(numericId) && numericId > 0) {
+      await this.syncFromBackend();
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('gw:hrms-sync', { detail: { module: 'leave', action: 'REVOKED' } }));
+    }
+
+    return { success: true, message: 'Approved leave cancelled and leave balance restored.' };
+  }
+
+  /**
+   * Retrieve employee leave balance (automatically resets monthly counters at month rollover
+   * and recalculates from Approved requests only).
    */
   public getEmployeeLeaveBalance(employeeId: string): LeaveBalance {
+    if (this.requests.some((r) => r.employeeId === employeeId) || !this.balances[employeeId]) {
+      this.rebuildBalancesFromRequests();
+    }
     const currentMonth = new Date().getMonth() + 1;
     const currentYear = new Date().getFullYear();
 
     if (this.balances[employeeId]) {
       const existing = this.balances[employeeId];
       if (existing.month !== currentMonth || existing.year !== currentYear) {
-        const resetBalance: LeaveBalance = {
-          ...existing,
-          month: currentMonth,
-          year: currentYear,
-          casualLeaveUsedThisMonth: 0,
-          casualLeaveRemainingThisMonth: 1,
-          sickLeaveUsedThisMonth: 0,
-          sickLeaveRemainingThisMonth: 2,
-          ...(existing.year !== currentYear
-            ? {
-                casualLeaveAnnualUsed: 0,
-                sickLeaveAnnualUsed: 0,
-                emergencyLeaveAnnualUsed: 0,
-              }
-            : {}),
-        };
-        this.balances[employeeId] = resetBalance;
-        this.saveBalances();
-        return resetBalance;
+        this.rebuildBalancesFromRequests();
       }
-      return existing;
+      return this.balances[employeeId];
     }
 
-    // Default balance template for an employee
     const req = this.requests.find((r) => r.employeeId === employeeId);
     const newBalance: LeaveBalance = {
       employeeId,
@@ -548,11 +638,11 @@ class LeaveService {
       month: currentMonth,
       year: currentYear,
       casualLeaveUsedThisMonth: 0,
-      casualLeaveRemainingThisMonth: 1, // Max 1 per month
+      casualLeaveRemainingThisMonth: 1,
       casualLeaveAnnualUsed: 0,
       casualLeaveAnnualTotal: 12,
       sickLeaveUsedThisMonth: 0,
-      sickLeaveRemainingThisMonth: 2, // Max 2 per month
+      sickLeaveRemainingThisMonth: 2,
       sickLeaveAnnualUsed: 0,
       sickLeaveAnnualTotal: 24,
       emergencyLeaveAnnualUsed: 0,

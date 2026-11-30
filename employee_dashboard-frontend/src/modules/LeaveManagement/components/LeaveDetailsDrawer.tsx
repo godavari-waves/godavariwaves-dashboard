@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   CheckCircle2,
   XCircle,
+  RotateCcw,
 } from 'lucide-react';
 import { LeaveRequest, LeaveBalance } from '../types/leave.types';
 import leaveService from '../services/leave.service';
@@ -26,6 +27,7 @@ interface LeaveDetailsDrawerProps {
   onClose: () => void;
   onApprove: (request: LeaveRequest) => void;
   onReject: (request: LeaveRequest) => void;
+  onRevoke?: (request: LeaveRequest) => void;
 }
 
 export const LeaveDetailsDrawer: React.FC<LeaveDetailsDrawerProps> = ({
@@ -34,6 +36,7 @@ export const LeaveDetailsDrawer: React.FC<LeaveDetailsDrawerProps> = ({
   onClose,
   onApprove,
   onReject,
+  onRevoke,
 }) => {
   const [balance, setBalance] = useState<LeaveBalance | null>(null);
   const [history, setHistory] = useState<LeaveRequest[]>([]);
@@ -328,7 +331,7 @@ export const LeaveDetailsDrawer: React.FC<LeaveDetailsDrawerProps> = ({
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-600">
-                      Annual emergency leaves taken:{' '}
+                      Total emergency leaves taken:{' '}
                       <strong>{balance.emergencyLeaveAnnualUsed}</strong>
                     </p>
                     {balance.emergencyLeaveHistory.length > 0 && (
@@ -417,6 +420,21 @@ export const LeaveDetailsDrawer: React.FC<LeaveDetailsDrawerProps> = ({
                   <span>Approve</span>
                 </button>
               </div>
+            </div>
+          )}
+          {request.status === 'Approved' && onRevoke && (
+            <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between shrink-0">
+              <span className="text-[11px] text-slate-500 font-medium">
+                Approved Leave Action
+              </span>
+              <button
+                type="button"
+                onClick={() => onRevoke(request)}
+                className="px-3.5 py-2 text-xs font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl transition inline-flex items-center gap-1.5"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>Cancel / Revoke Leave</span>
+              </button>
             </div>
           )}
         </div>

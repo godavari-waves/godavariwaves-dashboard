@@ -344,6 +344,25 @@ export const initializeDatabase = async (): Promise<void> => {
   } catch (err) {
     logger.warn('Could not verify/add attendance.late_duration column:', err);
   }
+  // Safe additive column migrations for leave_balances monthly tracking fields
+  const leaveBalanceMigrations: Array<{ column: string; ddl: string }> = [
+    { column: 'month', ddl: 'ALTER TABLE leave_balances ADD COLUMN month INT NOT NULL DEFAULT 1 AFTER year' },
+    { column: 'monthly_casual_used', ddl: 'ALTER TABLE leave_balances ADD COLUMN monthly_casual_used DECIMAL(5,1) NOT NULL DEFAULT 0 AFTER remaining_days' },
+    { column: 'monthly_sick_used', ddl: 'ALTER TABLE leave_balances ADD COLUMN monthly_sick_used DECIMAL(5,1) NOT NULL DEFAULT 0 AFTER monthly_casual_used' },
+    { column: 'emergency_leave_used', ddl: 'ALTER TABLE leave_balances ADD COLUMN emergency_leave_used DECIMAL(5,1) NOT NULL DEFAULT 0 AFTER monthly_sick_used' },
+    { column: 'total_leave_balance', ddl: 'ALTER TABLE leave_balances ADD COLUMN total_leave_balance DECIMAL(5,1) NOT NULL DEFAULT 0 AFTER emergency_leave_used' },
+  ];
+  for (const m of leaveBalanceMigrations) {
+    try {
+      const [cols] = await sequelize.query(`SHOW COLUMNS FROM leave_balances LIKE '${m.column}'`);
+      if (Array.isArray(cols) && cols.length === 0) {
+        await sequelize.query(m.ddl);
+        logger.info(`Added leave_balances.${m.column} column cleanly.`);
+      }
+    } catch (err) {
+      logger.warn(`Could not verify/add leave_balances.${m.column} column:`, err);
+    }
+  }
   logger.info('Sequelize models verified against MySQL 8.');
   await seedDefaultData();
   logger.info('Default reference records verified without overwriting existing data.');

@@ -184,9 +184,12 @@ export const LeaveReportsModal: React.FC<LeaveReportsModalProps> = ({
                   onChange={(e) => setMonth(Number(e.target.value))}
                   className="w-1/2 px-2 py-1.5 text-xs bg-white border border-slate-200 rounded-xl"
                 >
-                  <option value={10}>October</option>
-                  <option value={11}>November</option>
-                  <option value={12}>December</option>
+                  {[
+                    'January', 'February', 'March', 'April', 'May', 'June',
+                    'July', 'August', 'September', 'October', 'November', 'December',
+                  ].map((label, idx) => (
+                    <option key={label} value={idx + 1}>{label}</option>
+                  ))}
                 </select>
                 <select
                   value={year}
@@ -195,6 +198,7 @@ export const LeaveReportsModal: React.FC<LeaveReportsModalProps> = ({
                 >
                   <option value={2026}>2026</option>
                   <option value={2025}>2025</option>
+                  <option value={2027}>2027</option>
                 </select>
               </div>
             </div>
@@ -259,11 +263,20 @@ export const LeaveReportsModal: React.FC<LeaveReportsModalProps> = ({
                     <th className="py-2.5 px-3">Department</th>
                     <th className="py-2.5 px-3">Leave Type</th>
                     <th className="py-2.5 px-3">Duration</th>
+                    <th className="py-2.5 px-3">Used / Rem</th>
                     <th className="py-2.5 px-3">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filteredData.slice(0, 8).map((req) => (
+                  {filteredData.slice(0, 8).map((req) => {
+                    const bal = leaveService.getEmployeeLeaveBalance(req.employeeId);
+                    const usedRemText =
+                      req.leaveType === 'Casual Leave'
+                        ? `${bal.casualLeaveUsedThisMonth} / 1 (Rem ${bal.casualLeaveRemainingThisMonth})`
+                        : req.leaveType === 'Sick Leave'
+                        ? `${bal.sickLeaveUsedThisMonth} / 2 (Rem ${bal.sickLeaveRemainingThisMonth})`
+                        : `Used ${bal.emergencyLeaveAnnualUsed}`;
+                    return (
                     <tr key={req.id} className="hover:bg-slate-50">
                       <td className="py-2 px-3 font-semibold text-slate-800">
                         {req.employeeName}{' '}
@@ -276,6 +289,7 @@ export const LeaveReportsModal: React.FC<LeaveReportsModalProps> = ({
                       <td className="py-2 px-3 text-slate-600">
                         {req.startDate} to {req.endDate} ({req.totalDays}d)
                       </td>
+                      <td className="py-2 px-3 font-semibold text-blue-700">{usedRemText}</td>
                       <td className="py-2 px-3">
                         <span
                           className={`px-2 py-0.5 rounded text-[10px] font-bold ${
@@ -290,7 +304,8 @@ export const LeaveReportsModal: React.FC<LeaveReportsModalProps> = ({
                         </span>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
               {filteredData.length > 8 && (

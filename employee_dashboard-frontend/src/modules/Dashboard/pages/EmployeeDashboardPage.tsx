@@ -149,11 +149,17 @@ export const EmployeeDashboardPage: React.FC = () => {
 
   useEffect(() => {
     loadDashboard();
+    const timer = setInterval(() => {
+      void loadDashboard();
+    }, 15000);
     const onSync = () => {
       void loadDashboard();
     };
     window.addEventListener('gw:hrms-sync', onSync);
-    return () => window.removeEventListener('gw:hrms-sync', onSync);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('gw:hrms-sync', onSync);
+    };
   }, [loadDashboard]);
 
   const activeClockInIso =
@@ -663,7 +669,8 @@ export const EmployeeDashboardPage: React.FC = () => {
                   const limit =
                     b.monthly_limit ??
                     (b.leaveType?.code === 'CL' ? 1 : b.leaveType?.code === 'SL' ? 2 : Number(b.allocated_days || 0));
-                  const remaining = Number(b.remaining_days ?? 0);
+                  const used = Number(b.used_days ?? 0);
+                  const remaining = Number(b.remaining_days ?? Math.max(0, limit - used));
                   return (
                     <li className="flex items-center justify-between py-2.5 first:pt-0 last:pb-0" key={b.id}>
                       <div>
@@ -672,12 +679,12 @@ export const EmployeeDashboardPage: React.FC = () => {
                         </p>
                         <p className="mt-0.5 text-[11px] text-slate-500">
                           {isUnlimited
-                            ? `Used ${b.used_days} · Admin Approval Required`
-                            : `Used ${b.used_days} / ${limit} · Remaining ${remaining} / ${limit}`}
+                            ? `Total Used: ${used} · Admin Approval Required`
+                            : `Used ${used} / ${limit} · Remaining ${remaining}`}
                         </p>
                       </div>
                       <span className="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700">
-                        {isUnlimited ? 'Unlimited' : `${remaining} / ${limit}`}
+                        {isUnlimited ? `Used: ${used}` : `${used} / ${limit}`}
                       </span>
                     </li>
                   );

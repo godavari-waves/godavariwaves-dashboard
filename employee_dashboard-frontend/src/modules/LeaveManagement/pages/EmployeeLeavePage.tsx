@@ -64,11 +64,17 @@ export const EmployeeLeavePage: React.FC = () => {
 
   useEffect(() => {
     loadData();
+    const timer = setInterval(() => {
+      void loadData();
+    }, 15000);
     const onSync = () => {
       void loadData();
     };
     window.addEventListener('gw:hrms-sync', onSync);
-    return () => window.removeEventListener('gw:hrms-sync', onSync);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('gw:hrms-sync', onSync);
+    };
   }, [loadData]);
 
   // Live preview of working days, holidays, weekends, and team leave conflicts
@@ -102,16 +108,29 @@ export const EmployeeLeavePage: React.FC = () => {
 
   const monthlyLimitInfo = useMemo(() => {
     if (!selectedLeaveType) {
-      return { isUnlimited: false, limit: 0, usedPlusPending: 0, exceeded: false };
+      return {
+        isUnlimited: false,
+        limit: 0,
+        usedPlusPending: 0,
+        exceeded: false,
+        limitMessage: 'You have reached your monthly leave limit.',
+      };
     }
     const code = (selectedLeaveType.code || '').toUpperCase();
     const name = (selectedLeaveType.name || '').toLowerCase();
     const isEmergency = code === 'EL' || name.includes('emergency') || Boolean(selectedBalance?.is_unlimited);
     if (isEmergency) {
-      return { isUnlimited: true, limit: null, usedPlusPending: 0, exceeded: false };
+      return { isUnlimited: true, limit: null, usedPlusPending: 0, exceeded: false, limitMessage: '' };
     }
+    const isCasual = code === 'CL' || name.includes('casual');
+    const isSick = code === 'SL' || name.includes('sick');
+    const limitMessage = isCasual
+      ? 'You have reached your monthly Casual Leave limit.'
+      : isSick
+      ? 'You have reached your monthly Sick Leave limit.'
+      : 'You have reached your monthly leave limit.';
     const limit =
-      selectedBalance?.monthly_limit ?? (code === 'CL' || name.includes('casual') ? 1 : code === 'SL' || name.includes('sick') ? 2 : 1);
+      selectedBalance?.monthly_limit ?? (isCasual ? 1 : isSick ? 2 : 1);
 
     const targetYm = startDate ? startDate.slice(0, 7) : new Date().toISOString().slice(0, 7);
     const currentYm = new Date().toISOString().slice(0, 7);
@@ -133,7 +152,7 @@ export const EmployeeLeavePage: React.FC = () => {
 
     const requestedDays = preview?.totalDays || 0;
     const exceeded = usedPlusPending >= limit || usedPlusPending + requestedDays > limit;
-    return { isUnlimited: false, limit, usedPlusPending, exceeded };
+    return { isUnlimited: false, limit, usedPlusPending, exceeded, limitMessage };
   }, [selectedLeaveType, selectedBalance, startDate, requests, leaveTypeId, preview?.totalDays]);
 
   const handleApply = async (e: React.FormEvent) => {
@@ -143,7 +162,7 @@ export const EmployeeLeavePage: React.FC = () => {
       return;
     }
     if (monthlyLimitInfo.exceeded) {
-      showToast('You have reached your monthly leave limit.', 'error');
+      showToast(monthlyLimitInfo.limitMessage, 'error');
       return;
     }
     setSubmitting(true);
@@ -218,11 +237,12 @@ export const EmployeeLeavePage: React.FC = () => {
           const limit =
             b.monthly_limit ??
             (b.leaveType?.code === 'CL' ? 1 : b.leaveType?.code === 'SL' ? 2 : Number(b.allocated_days || 0));
-          const remaining = Number(b.remaining_days ?? 0);
+          const used = Number(b.used_days ?? 0);
+          const remaining = Number(b.remaining_days ?? Math.max(0, limit - used));
           const pct = isUnlimited
             ? 100
             : limit > 0
-              ? Math.min(100, (remaining / limit) * 100)
+              ? Math.min(100, (used / limit) * 100)
               : 0;
           return (
             <Card key={b.id} hoverable className="p-6">
@@ -238,17 +258,17 @@ export const EmployeeLeavePage: React.FC = () => {
                 <div className="text-right">
                   {isUnlimited ? (
                     <>
-                      <p className="text-[22px] font-bold text-[#2563EB] leading-none">
-                        Unlimited
+                      <p className="text-[26px] font-bold text-[#2563EB] leading-none">
+                        {used}
                       </p>
-                      <p className="text-[11px] text-[#6B7280] mt-1">Admin Approval</p>
+                      <p className="text-[11px] text-[#6B7280] mt-1">Total Used · Admin Approval</p>
                     </>
                   ) : (
                     <>
                       <p className="text-[28px] font-bold text-[#2563EB] leading-none">
-                        {remaining} / {limit}
+                        {used} / {limit}
                       </p>
-                      <p className="text-[12px] text-[#6B7280] mt-1">Remaining</p>
+                      <p className="text-[12px] text-[#6B7280] mt-1">Used / Total</p>
                     </>
                   )}
                 </div>
@@ -259,13 +279,13 @@ export const EmployeeLeavePage: React.FC = () => {
               <div className="mt-3 flex items-center justify-between text-[12px] text-[#6B7280]">
                 {isUnlimited ? (
                   <>
-                    <span>Used: {b.used_days}</span>
+                    <span>Total Emergency Used: {used}</span>
                     <span>History: {b.emergency_history?.length ?? 0}</span>
                   </>
                 ) : (
                   <>
                     <span>Limit: {limit}/mo</span>
-                    <span>Used: {b.used_days}</span>
+                    <span>Remaining: {remaining}</span>
                     <span>Pending: {b.pending_days}</span>
                   </>
                 )}
@@ -489,7 +509,7 @@ export const EmployeeLeavePage: React.FC = () => {
               className="p-3.5 rounded-[12px] bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] text-[13px] font-semibold flex items-center gap-2"
             >
               <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>You have reached your monthly leave limit.</span>
+              <span>{monthlyLimitInfo.limitMessage}</span>
             </div>
           )}
 

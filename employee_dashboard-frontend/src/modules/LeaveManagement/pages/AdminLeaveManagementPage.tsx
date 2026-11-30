@@ -270,6 +270,27 @@ export const AdminLeaveManagementPage: React.FC = () => {
     }
   };
 
+  // Revoke / Cancel Approved Leave Flow
+  const handleRevokeApprovedLeave = async (request: LeaveRequest) => {
+    try {
+      const result = await leaveService.revokeApprovedLeaveRequest(
+        request.id,
+        'Admin User',
+        'Cancelled/Revoked by Admin'
+      );
+      if (result.success) {
+        addToast('info', `Approved leave for ${request.employeeName} cancelled and balance restored.`);
+        if (selectedRequest?.id === request.id) {
+          setDetailsDrawerOpen(false);
+        }
+      } else {
+        addToast('error', result.message || 'Failed to revoke approved leave.');
+      }
+    } catch {
+      addToast('error', 'Failed to revoke approved leave.');
+    }
+  };
+
   // Excel / PDF Exports
   const handleExportExcel = () => {
     exportLeaveToExcel(filteredRequests, 'Leave_Requests');
@@ -396,6 +417,7 @@ export const AdminLeaveManagementPage: React.FC = () => {
         onViewDetails={handleViewDetails}
         onApprove={handleInitiateApprove}
         onReject={handleInitiateReject}
+        onRevoke={handleRevokeApprovedLeave}
       />
 
       {/* 4. Leave Details Drawer */}
@@ -408,6 +430,7 @@ export const AdminLeaveManagementPage: React.FC = () => {
         }}
         onApprove={handleInitiateApprove}
         onReject={handleInitiateReject}
+        onRevoke={handleRevokeApprovedLeave}
       />
 
       {/* 5. Approve Confirmation & Team Conflict Modal */}

@@ -32,8 +32,10 @@ router.patch(
 
 // Admin leave management endpoints
 router.get('/admin/all', requireAdmin, leaveController.adminListLeaves);
+router.get('/balances/employee/:employeeId', requireAdmin, leaveController.getEmployeeBalancesAdmin);
 router.patch('/:id/approve', requireAdmin, leaveController.approveLeave);
 router.patch('/:id/reject', requireAdmin, leaveController.rejectLeave);
+router.patch('/:id/revoke', requireAdmin, leaveController.revokeLeave);
 router.post('/types', requireAdmin, leaveController.upsertLeaveType);
 router.put('/balances', requireAdmin, leaveController.adminUpdateBalance);
 
