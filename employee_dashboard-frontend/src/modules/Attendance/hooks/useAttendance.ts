@@ -22,6 +22,13 @@ export const useAttendance = (date: string) => {
 
     refresh();
     const unsubscribe = attendanceService.subscribe(refresh);
+    const syncNow = () => {
+      void employeeService.syncFromBackend().catch(() => {});
+      void leaveService.syncFromBackend().catch(() => {});
+      void attendanceService.syncFromBackend(date).catch(() => {});
+      refresh();
+    };
+    window.addEventListener('gw:hrms-sync', syncNow);
     const timer = window.setInterval(() => {
       void attendanceService.syncFromBackend(date).catch(() => {});
       refresh();
@@ -29,6 +36,7 @@ export const useAttendance = (date: string) => {
 
     return () => {
       unsubscribe();
+      window.removeEventListener('gw:hrms-sync', syncNow);
       window.clearInterval(timer);
     };
   }, [date, refresh]);

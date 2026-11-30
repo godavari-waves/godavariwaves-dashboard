@@ -24,6 +24,7 @@ import {
   Shield,
 } from 'lucide-react';
 import { DepartmentItem, TeamLeadMember } from '../types/department.types';
+import { getDepartmentStatusStyle } from '../constants/department.constants';
 import RemoveTeamLeadConfirmationModal from './RemoveTeamLeadConfirmationModal';
 
 interface DepartmentDetailsDrawerProps {
@@ -49,6 +50,8 @@ export const DepartmentDetailsDrawer: React.FC<DepartmentDetailsDrawerProps> = (
   if (!isOpen || !department) return null;
 
   const isMarketing = department.name === 'Digital Marketing';
+  const statusStyle = getDepartmentStatusStyle(department.status);
+  const activeCount = department.activeEmployees ?? department.totalEmployees;
 
   const handleInitiateRemove = (lead: TeamLeadMember) => {
     setLeadToRemove(lead);
@@ -87,8 +90,8 @@ export const DepartmentDetailsDrawer: React.FC<DepartmentDetailsDrawerProps> = (
                   <h2 className="text-xl font-bold text-[#111827]">
                     {department.name}
                   </h2>
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                  <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${statusStyle.badge}`}>
+                    <span className={`w-1.5 h-1.5 rounded-full ${statusStyle.dot}`} />
                     {department.status}
                   </span>
                 </div>
@@ -125,6 +128,9 @@ export const DepartmentDetailsDrawer: React.FC<DepartmentDetailsDrawerProps> = (
                   </span>
                   <span className="text-lg font-bold text-[#111827]">
                     {department.totalEmployees} Employees
+                  </span>
+                  <span className={`block text-[11px] font-semibold mt-0.5 ${activeCount > 0 ? 'text-emerald-600' : 'text-slate-400'}`}>
+                    {activeCount} Active
                   </span>
                 </div>
                 <div className="bg-[#F8FAFC] p-3 rounded-xl border border-slate-100">

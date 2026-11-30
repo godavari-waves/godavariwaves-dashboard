@@ -48,9 +48,15 @@ function AdminDashboardPage() {
 
     fetchLiveMetrics();
     void employeeService.syncFromBackend().catch(() => {});
+    const onSync = () => {
+      void fetchLiveMetrics();
+      void employeeService.syncFromBackend().catch(() => {});
+    };
+    window.addEventListener('gw:hrms-sync', onSync);
     const interval = setInterval(fetchLiveMetrics, 15000);
     return () => {
       mounted = false;
+      window.removeEventListener('gw:hrms-sync', onSync);
       clearInterval(interval);
     };
   }, []);

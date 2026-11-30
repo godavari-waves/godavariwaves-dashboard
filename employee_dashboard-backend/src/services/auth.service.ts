@@ -1,15 +1,26 @@
 import crypto from 'crypto';
-import { User, Role, Permission, Employee, Department, Designation, Attendance, AttendanceLog } from '../models';
+import { User, Role, Permission, Employee, Department, Designation } from '../models';
 import { AppError } from '../utils/appError.util';
 import { comparePassword, hashPassword } from '../utils/password.util';
-import { getTodayDateString } from '../utils/dateUtils.util';
 import {
   generateAccessToken,
   generateRefreshToken,
   verifyRefreshToken,
   JwtUserPayload,
 } from '../utils/jwt.util';
+import { validateLoginEmail, validateLoginPassword } from '../validators/auth.validator';
 import auditLogService from './auditLog.service';
+
+const MAX_FAILED_LOGIN_ATTEMPTS = 5;
+const LOGIN_LOCK_WINDOW_MS = 15 * 60 * 1000;
+
+interface FailedAttemptState {
+  count: number;
+  firstAttemptAt: number;
+  lockedUntil?: number;
+}
+
+const failedLoginTracker = new Map<string, FailedAttemptState>();
 
 export class AuthService {
   private buildSafeUserResponse(user: User) {
@@ -71,6 +82,46 @@ export class AuthService {
     });
   }
 
+  private recordFailedAttempt(
+    key: string,
+    email: string,
+    reason: string,
+    userId: number | null,
+    portal?: string,
+    ipAddress?: string,
+    userAgent?: string
+  ): void {
+    const now = Date.now();
+    const existing = failedLoginTracker.get(key);
+    let nextState: FailedAttemptState;
+    if (!existing || now - existing.firstAttemptAt > LOGIN_LOCK_WINDOW_MS) {
+      nextState = { count: 1, firstAttemptAt: now };
+    } else {
+      const count = existing.count + 1;
+      nextState = {
+        count,
+        firstAttemptAt: existing.firstAttemptAt,
+        lockedUntil: count >= MAX_FAILED_LOGIN_ATTEMPTS ? now + LOGIN_LOCK_WINDOW_MS : undefined,
+      };
+    }
+    failedLoginTracker.set(key, nextState);
+
+    void auditLogService.log({
+      userId,
+      action: nextState.lockedUntil ? 'LOGIN_LOCKED' : 'LOGIN_FAILED',
+      entityType: 'User',
+      entityId: userId,
+      newValues: {
+        email,
+        reason,
+        attemptCount: nextState.count,
+        portal: portal || 'auto',
+      },
+      ipAddress,
+      userAgent,
+    });
+  }
+
   public async login(
     email: string,
     password: string,
@@ -78,35 +129,71 @@ export class AuthService {
     ipAddress?: string,
     userAgent?: string
   ) {
+    const emailErr = validateLoginEmail(email);
+    if (emailErr) {
+      throw new AppError(emailErr, 400);
+    }
+    const passErr = validateLoginPassword(password);
+    if (passErr) {
+      throw new AppError(passErr, 400);
+    }
+
     const normalizedEmail = email.trim().toLowerCase();
+    const trackerKey = `${normalizedEmail}:${ipAddress || 'unknown'}`;
+    const currentAttempt = failedLoginTracker.get(trackerKey);
+    if (currentAttempt?.lockedUntil && Date.now() < currentAttempt.lockedUntil) {
+      const minutesLeft = Math.ceil((currentAttempt.lockedUntil - Date.now()) / 60000);
+      await auditLogService.log({
+        userId: null,
+        action: 'LOGIN_FAILED',
+        entityType: 'User',
+        entityId: null,
+        newValues: { email: normalizedEmail, reason: 'Account temporarily locked', portal: portal || 'auto' },
+        ipAddress,
+        userAgent,
+      });
+      throw new AppError(
+        `Too many failed login attempts. Please try again in ${minutesLeft} minute(s).`,
+        429
+      );
+    }
+
     const user = await this.loadFullUser({ email: normalizedEmail });
 
     if (!user) {
+      this.recordFailedAttempt(trackerKey, normalizedEmail, 'Invalid email', null, portal, ipAddress, userAgent);
       throw new AppError('Invalid company email or password.', 401);
     }
 
     if (!user.is_active) {
+      this.recordFailedAttempt(trackerKey, normalizedEmail, 'Account inactive or access disabled', user.id, portal, ipAddress, userAgent);
       throw new AppError('Dashboard access is disabled or your account has been deactivated. Contact HR/Admin.', 403);
     }
 
     const linkedEmployee = user.get('employee') as Employee | undefined;
     if (linkedEmployee && (linkedEmployee.is_deleted || linkedEmployee.employment_status === 'Inactive' || linkedEmployee.employment_status === 'Terminated')) {
+      this.recordFailedAttempt(trackerKey, normalizedEmail, 'Employee account inactive', user.id, portal, ipAddress, userAgent);
       throw new AppError('Your employee account is inactive. Login is not permitted.', 403);
     }
 
     const isPasswordValid = await comparePassword(password, user.password_hash);
     if (!isPasswordValid) {
+      this.recordFailedAttempt(trackerKey, normalizedEmail, 'Incorrect password', user.id, portal, ipAddress, userAgent);
       throw new AppError('Invalid company email or password.', 401);
     }
 
     const safeUser = this.buildSafeUserResponse(user);
 
     if (portal === 'admin' && safeUser.dashboardAccess === 'employee') {
+      this.recordFailedAttempt(trackerKey, normalizedEmail, 'No admin dashboard access', user.id, portal, ipAddress, userAgent);
       throw new AppError('You do not have Admin Dashboard access. Please use Employee Login.', 403);
     }
     if (portal === 'employee' && safeUser.dashboardAccess === 'admin') {
+      this.recordFailedAttempt(trackerKey, normalizedEmail, 'Restricted to admin dashboard', user.id, portal, ipAddress, userAgent);
       throw new AppError('This account is restricted to Admin Dashboard access.', 403);
     }
+
+    failedLoginTracker.delete(trackerKey);
 
     const loginTimestamp = Date.now();
     const jwtPayload: JwtUserPayload = {
@@ -125,64 +212,6 @@ export class AuthService {
     user.last_login_at = new Date(loginTimestamp);
     user.refresh_token_hash = await hashPassword(refreshToken);
     await user.save();
-
-    // Automatic Attendance registration upon Employee Login according to Office Policy
-    if (safeUser.employee && safeUser.role !== 'Admin') {
-      try {
-        const today = getTodayDateString();
-        const existingAttendance = await Attendance.findOne({
-          where: { employee_id: safeUser.employee.id, date: today },
-        });
-
-        // Register clock_in if no attendance yet, or if marked Absent/Not Clocked In without clock_in
-        if (!existingAttendance || !existingAttendance.clock_in) {
-          const now = new Date();
-          const startMinutes = 9 * 60 + 30; // 09:30 AM = 570 mins
-          const graceThreshold = 9 * 60 + 45; // 09:45 AM = 585 mins
-          const nowMinutes = now.getHours() * 60 + now.getMinutes();
-
-          let lateMinutes = 0;
-          let status: 'Present' | 'Late' = 'Present';
-
-          if (nowMinutes > graceThreshold) {
-            lateMinutes = nowMinutes - startMinutes;
-            status = 'Late';
-          }
-
-          let attendanceRecord: Attendance;
-          if (existingAttendance) {
-            existingAttendance.clock_in = now;
-            existingAttendance.late_minutes = lateMinutes;
-            existingAttendance.status = status;
-            await existingAttendance.save();
-            attendanceRecord = existingAttendance;
-          } else {
-            attendanceRecord = await Attendance.create({
-              employee_id: safeUser.employee.id,
-              date: today,
-              clock_in: now,
-              late_minutes: lateMinutes,
-              working_minutes: 0,
-              working_hours: 0,
-              status,
-              is_corrected: false,
-              is_approved: false,
-            });
-          }
-
-          await AttendanceLog.create({
-            attendance_id: attendanceRecord.id,
-            employee_id: safeUser.employee.id,
-            action: 'CLOCK_IN',
-            timestamp: now,
-            ip_address: ipAddress || null,
-            metadata: JSON.stringify({ source: 'LOGIN', lateMinutes, status }),
-          });
-        }
-      } catch (attErr) {
-        // Non-blocking for login response
-      }
-    }
 
     await auditLogService.log({
       userId: user.id,

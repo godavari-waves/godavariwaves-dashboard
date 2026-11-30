@@ -506,11 +506,36 @@ class LeaveService {
   }
 
   /**
-   * Retrieve employee leave balance
+   * Retrieve employee leave balance (automatically resets monthly counters at month rollover)
    */
   public getEmployeeLeaveBalance(employeeId: string): LeaveBalance {
+    const currentMonth = new Date().getMonth() + 1;
+    const currentYear = new Date().getFullYear();
+
     if (this.balances[employeeId]) {
-      return this.balances[employeeId];
+      const existing = this.balances[employeeId];
+      if (existing.month !== currentMonth || existing.year !== currentYear) {
+        const resetBalance: LeaveBalance = {
+          ...existing,
+          month: currentMonth,
+          year: currentYear,
+          casualLeaveUsedThisMonth: 0,
+          casualLeaveRemainingThisMonth: 1,
+          sickLeaveUsedThisMonth: 0,
+          sickLeaveRemainingThisMonth: 2,
+          ...(existing.year !== currentYear
+            ? {
+                casualLeaveAnnualUsed: 0,
+                sickLeaveAnnualUsed: 0,
+                emergencyLeaveAnnualUsed: 0,
+              }
+            : {}),
+        };
+        this.balances[employeeId] = resetBalance;
+        this.saveBalances();
+        return resetBalance;
+      }
+      return existing;
     }
 
     // Default balance template for an employee
@@ -520,8 +545,8 @@ class LeaveService {
       employeeName: req ? req.employeeName : 'Employee',
       department: req ? req.department : 'General',
       designation: req ? req.designation : 'Staff',
-      month: new Date().getMonth() + 1,
-      year: new Date().getFullYear(),
+      month: currentMonth,
+      year: currentYear,
       casualLeaveUsedThisMonth: 0,
       casualLeaveRemainingThisMonth: 1, // Max 1 per month
       casualLeaveAnnualUsed: 0,

@@ -69,11 +69,12 @@ const dashboardSearchResults: DashboardSearchResult[] = [
 const formatNotificationTime = (timestamp: string): string => {
   const date = new Date(timestamp);
   if (Number.isNaN(date.getTime())) return timestamp;
-  return new Intl.DateTimeFormat('en', {
+  return new Intl.DateTimeFormat('en-US', {
     month: 'short',
     day: 'numeric',
     hour: 'numeric',
     minute: '2-digit',
+    hour12: true,
   }).format(date);
 };
 
@@ -106,7 +107,18 @@ function AdminHeader({ onMenuClick, onNavigate }: AdminHeaderProps) {
     return () => window.removeEventListener('ems_profile_updated', handleProfileUpdated);
   }, []);
 
-  useEffect(() => notificationService.subscribe(setNotifications), []);
+  useEffect(() => {
+    void notificationService.syncFromBackend();
+    const onNotifSync = () => {
+      void notificationService.syncFromBackend();
+    };
+    window.addEventListener('gw:notifications-updated', onNotifSync);
+    const unsub = notificationService.subscribe(setNotifications);
+    return () => {
+      window.removeEventListener('gw:notifications-updated', onNotifSync);
+      unsub();
+    };
+  }, []);
 
   useEffect(() => {
     const handlePointerDown = (event: PointerEvent) => {

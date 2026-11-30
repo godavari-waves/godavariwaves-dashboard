@@ -354,7 +354,7 @@ class WorkUpdateService {
   public recordEmployeeLogout(
     employeeKey: string,
     date = localDateString(new Date()),
-    logoutTime = new Date().toTimeString().slice(0, 5)
+    logoutTime = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true })
   ): boolean {
     const employee = employeeService.getEmployeeById(employeeKey);
     const updates = this.getUpdates();

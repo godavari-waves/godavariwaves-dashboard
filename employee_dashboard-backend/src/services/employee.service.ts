@@ -19,21 +19,26 @@ import {
   EmployeeHistory,
   AttendanceCorrection,
   ProfileUpdateRequest,
+  Setting,
 } from '../models';
 import { AppError } from '../utils/appError.util';
 import { hashPassword } from '../utils/password.util';
-import { getTodayDateString } from '../utils/dateUtils.util';
+import { getTodayDateString, isWeekend } from '../utils/dateUtils.util';
 import {
   validateCompanyEmailFormat,
+  validatePersonalEmailFormat,
   validatePhoneFormat,
   validateStrongPassword,
   EMAIL_ERRORS,
+  PERSONAL_EMAIL_ERRORS,
   PHONE_ERRORS,
   PASSWORD_ERRORS,
 } from '../validators/employee.validator';
 import auditLogService from './auditLog.service';
 import departmentService from './department.service';
+import leaveService from './leave.service';
 import notificationService from './notification.service';
+import emitHrmsSync from '../utils/syncEmitter.util';
 import { saveBase64Image } from '../utils/fileStorage.util';
 
 export interface CreateEmployeeDTO {
@@ -41,6 +46,7 @@ export interface CreateEmployeeDTO {
   first_name: string;
   last_name: string;
   company_email: string;
+  personal_email?: string | null;
   password?: string;
   temporary_password?: string;
   confirm_password?: string;
@@ -54,6 +60,7 @@ export interface CreateEmployeeDTO {
   designation_id?: number | null;
   designation_title?: string;
   reporting_manager_id?: number | null;
+  reporting_manager_type?: 'Admin' | 'None' | string | null;
   role_id?: number;
   role_name?: string;
   dashboard_access?: 'admin' | 'employee' | 'both';
@@ -148,10 +155,37 @@ export class EmployeeService {
     return emp;
   }
 
+  private async resolveReportingManagerId(
+    reportingManagerType?: string | null,
+    reportingManagerId?: number | null
+  ): Promise<number | null> {
+    if (reportingManagerType === 'None') {
+      return null;
+    }
+    if (reportingManagerType === 'Admin') {
+      const adminRole = await Role.findOne({ where: { name: 'Admin' } });
+      if (adminRole) {
+        const adminUser = await User.findOne({ where: { role_id: adminRole.id, is_active: true } });
+        if (adminUser) {
+          const adminEmp = await Employee.findOne({ where: { user_id: adminUser.id, is_deleted: false } });
+          if (adminEmp) return adminEmp.id;
+        }
+      }
+      const fallbackAdmin = await Employee.findOne({ where: { is_deleted: false }, order: [['id', 'ASC']] });
+      return fallbackAdmin ? fallbackAdmin.id : null;
+    }
+    return reportingManagerId || null;
+  }
+
   public async createEmployee(dto: CreateEmployeeDTO, adminUserId: number) {
     const emailErr = validateCompanyEmailFormat(dto.company_email);
     if (emailErr) {
       throw new AppError(emailErr, 400);
+    }
+
+    const personalEmailErr = validatePersonalEmailFormat(dto.personal_email);
+    if (personalEmailErr) {
+      throw new AppError(personalEmailErr, 400);
     }
 
     const phoneErr = validatePhoneFormat(dto.phone);
@@ -172,15 +206,20 @@ export class EmployeeService {
     }
 
     const email = dto.company_email.trim().toLowerCase();
+    const personalEmail = (dto.personal_email as string).trim().toLowerCase();
     const phone = dto.phone!;
 
-    const [existingUser, existingEmpEmail, existingEmpPhone] = await Promise.all([
+    const [existingUser, existingEmpEmail, existingPersonalEmail, existingEmpPhone] = await Promise.all([
       User.findOne({ where: { email } }),
       Employee.findOne({ where: { company_email: email } }),
+      Employee.findOne({ where: { personal_email: personalEmail, is_deleted: false } }),
       Employee.findOne({ where: { phone, is_deleted: false } }),
     ]);
     if (existingUser || existingEmpEmail) {
       throw new AppError(EMAIL_ERRORS.ALREADY_REGISTERED, 409);
+    }
+    if (existingPersonalEmail) {
+      throw new AppError(PERSONAL_EMAIL_ERRORS.ALREADY_EXISTS, 409);
     }
     if (existingEmpPhone) {
       throw new AppError(PHONE_ERRORS.ALREADY_REGISTERED, 409);
@@ -234,6 +273,10 @@ export class EmployeeService {
     if (!role) throw new AppError('Invalid role selected.', 400);
 
     const passwordHash = await hashPassword(rawPassword as string);
+    const resolvedReportingManagerId = await this.resolveReportingManagerId(
+      dto.reporting_manager_type,
+      dto.reporting_manager_id
+    );
 
     const empStatus = dto.employment_status || 'Active';
     const isUserActive =
@@ -269,11 +312,12 @@ export class EmployeeService {
           last_name: dto.last_name.trim(),
           full_name: fullName,
           company_email: email,
+          personal_email: personalEmail,
           phone,
           profile_picture: savedProfilePic,
           department_id: resolvedDeptId,
           designation_id: resolvedDesigId,
-          reporting_manager_id: dto.reporting_manager_id || null,
+          reporting_manager_id: resolvedReportingManagerId,
           date_of_birth: dto.date_of_birth || null,
           joining_date: dto.joining_date || getTodayDateString(),
           employment_type: normalizeEmpType(dto.employment_type),
@@ -326,6 +370,7 @@ export class EmployeeService {
     });
 
     const fullEmp = await this.getEmployeeById(result.employee.id);
+    emitHrmsSync('employee', 'CREATED', { employeeId: result.employee.id });
     return {
       employee: fullEmp,
       generatedCredentials: {
@@ -383,7 +428,29 @@ export class EmployeeService {
       emp.designation_id = desig.id;
     }
 
-    if (updates.reporting_manager_id !== undefined) emp.reporting_manager_id = updates.reporting_manager_id;
+    if (updates.personal_email !== undefined) {
+      const pEmailErr = validatePersonalEmailFormat(updates.personal_email);
+      if (pEmailErr) {
+        throw new AppError(pEmailErr, 400);
+      }
+      const newPersonalEmail = (updates.personal_email as string).trim().toLowerCase();
+      const existingPersonal = await Employee.findOne({
+        where: { personal_email: newPersonalEmail, is_deleted: false, id: { [Op.ne]: emp.id } },
+      });
+      if (existingPersonal) {
+        throw new AppError(PERSONAL_EMAIL_ERRORS.ALREADY_EXISTS, 409);
+      }
+      emp.personal_email = newPersonalEmail;
+    }
+
+    if (updates.reporting_manager_type !== undefined) {
+      emp.reporting_manager_id = await this.resolveReportingManagerId(
+        updates.reporting_manager_type,
+        updates.reporting_manager_id
+      );
+    } else if (updates.reporting_manager_id !== undefined) {
+      emp.reporting_manager_id = updates.reporting_manager_id;
+    }
     if (updates.employment_type !== undefined) {
       const v = String(updates.employment_type).toLowerCase();
       emp.employment_type =
@@ -460,6 +527,7 @@ export class EmployeeService {
       newValues: { department_id: emp.department_id, designation_id: emp.designation_id, status: emp.employment_status },
     });
 
+    emitHrmsSync('employee', 'UPDATED', { employeeId: emp.id });
     return this.getEmployeeById(emp.id);
   }
 
@@ -500,6 +568,7 @@ export class EmployeeService {
       entityId: emp.id,
     });
 
+    emitHrmsSync('employee', 'UPDATED', { employeeId: emp.id });
     return this.getEmployeeById(emp.id);
   }
 
@@ -536,6 +605,7 @@ export class EmployeeService {
       newValues: { reason: emp.inactivity_reason },
     });
 
+    emitHrmsSync('employee', 'UPDATED', { employeeId: emp.id });
     return this.getEmployeeById(emp.id);
   }
 
@@ -558,6 +628,7 @@ export class EmployeeService {
       newValues: { dashboardAccessEnabled: Boolean(enabled) },
     });
 
+    emitHrmsSync('employee', 'UPDATED', { employeeId: emp.id });
     return this.getEmployeeById(emp.id);
   }
 
@@ -651,40 +722,83 @@ export class EmployeeService {
 
     // Ensure auto-absent rule is reflected if current time >= 11:00 AM on a working day
     let todayAttendance = await Attendance.findOne({ where: { employee_id: employeeId, date: today } });
-    if (!todayAttendance && now.getDay() !== 0 && (now.getHours() > 11 || (now.getHours() === 11 && now.getMinutes() >= 0))) {
-      const holiday = await Holiday.findOne({ where: { date: today } });
-      const approvedLeave = await LeaveRequest.findOne({
-        where: {
-          employee_id: employeeId,
-          status: 'Approved',
-          start_date: { [Op.lte]: today },
-          end_date: { [Op.gte]: today },
-        },
-      });
-      if (!holiday && !approvedLeave) {
-        todayAttendance = await Attendance.create({
-          employee_id: employeeId,
-          date: today,
-          status: 'Absent',
-          clock_in: null,
-          clock_out: null,
-          working_hours: 0,
-          working_minutes: 0,
-          late_minutes: 0,
-          notes: 'Auto-marked Absent (Not logged in by 11:00 AM)',
+    if (!todayAttendance && (now.getHours() > 11 || (now.getHours() === 11 && now.getMinutes() >= 0))) {
+      let weekendDays = [0, 6];
+      try {
+        const weekendSetting = await Setting.findOne({ where: { key: 'weekend_days' } });
+        if (weekendSetting?.value) {
+          const parsed = JSON.parse(weekendSetting.value);
+          if (Array.isArray(parsed)) weekendDays = parsed;
+        }
+      } catch {
+        // Fallback to Sat/Sun
+      }
+
+      if (!isWeekend(today, weekendDays)) {
+        const holiday = await Holiday.findOne({ where: { date: today } });
+        const approvedLeave = await LeaveRequest.findOne({
+          where: {
+            employee_id: employeeId,
+            status: 'Approved',
+            start_date: { [Op.lte]: today },
+            end_date: { [Op.gte]: today },
+          },
         });
-      } else if (approvedLeave) {
-        todayAttendance = await Attendance.create({
-          employee_id: employeeId,
-          date: today,
-          status: 'On Leave',
-          clock_in: null,
-          clock_out: null,
-          working_hours: 0,
-          working_minutes: 0,
-          late_minutes: 0,
-          notes: 'Approved Leave',
-        });
+        if (!holiday && !approvedLeave) {
+          todayAttendance = await Attendance.create({
+            employee_id: employeeId,
+            date: today,
+            status: 'Absent',
+            clock_in: null,
+            clock_out: null,
+            working_hours: 0,
+            working_minutes: 0,
+            late_minutes: 0,
+            notes: 'Auto-marked Absent (Not clocked in by 11:00 AM)',
+          });
+          const empForNotif = await Employee.findByPk(employeeId);
+          await EmployeeHistory.create({
+            employee_id: employeeId,
+            event_type: 'AutoAbsent',
+            title: 'Auto Absent Marked',
+            description: `Automatically marked Absent on ${today} (no Clock In before 11:00 AM).`,
+            new_value: 'Absent',
+          });
+          await Promise.all([
+            notificationService.notifyEmployee(
+              employeeId,
+              'Attendance',
+              'Auto Absent Marked',
+              `You were marked Absent for ${today} because no Clock In was recorded before 11:00 AM.`,
+              '/employee/attendance'
+            ),
+            notificationService.notifyAdmins(
+              'Attendance',
+              'Auto Absent Alert',
+              `${empForNotif?.full_name || 'An employee'} was automatically marked Absent on ${today} (no Clock In before 11:00 AM).`,
+              '/attendance'
+            ),
+            auditLogService.log({
+              userId: null,
+              action: 'AUTO_ABSENT_MARKED',
+              entityType: 'Attendance',
+              entityId: employeeId,
+              newValues: { employeeId, date: today, status: 'Absent' },
+            }),
+          ]);
+        } else if (approvedLeave) {
+          todayAttendance = await Attendance.create({
+            employee_id: employeeId,
+            date: today,
+            status: 'On Leave',
+            clock_in: null,
+            clock_out: null,
+            working_hours: 0,
+            working_minutes: 0,
+            late_minutes: 0,
+            notes: 'Approved Leave',
+          });
+        }
       }
     }
 
@@ -703,10 +817,7 @@ export class EmployeeService {
       unreadNotificationsCount,
       birthdays,
     ] = await Promise.all([
-      LeaveBalance.findAll({
-        where: { employee_id: employeeId, year: currentYear },
-        include: [{ model: LeaveType, as: 'leaveType' }],
-      }),
+      leaveService.getEmployeeBalances(employeeId, currentYear, now.getMonth() + 1),
       LeaveRequest.count({ where: { employee_id: employeeId, status: 'Pending' } }),
       Task.findAll({
         where: { assigned_to: employeeId },
@@ -763,7 +874,10 @@ export class EmployeeService {
 
     const pendingTasks = tasks.filter((t) => t.status === 'Pending' || t.status === 'In Progress');
     const completedTasks = tasks.filter((t) => t.status === 'Completed');
-    const totalLeaveBalance = leaveBalances.reduce((sum, lb) => sum + Number(lb.remaining_days || 0), 0);
+    const totalLeaveBalance = leaveBalances.reduce(
+      (sum, lb: any) => sum + (lb.is_unlimited ? 0 : Number(lb.remaining_days || 0)),
+      0
+    );
 
     // Combine upcoming events (Holidays + Calendar Events + Birthdays this month)
     const currentMonth = new Date().getMonth() + 1;
@@ -801,7 +915,7 @@ export class EmployeeService {
       employee,
       today,
       summary: {
-        todayAttendanceStatus: todayAttendance?.status || 'Not Clocked In',
+        todayAttendanceStatus: todayAttendance?.status || 'Not Checked In',
         workingHours: Number(todayAttendance?.working_hours || 0),
         totalLeaveBalance,
         pendingTasksCount: pendingTasks.length,

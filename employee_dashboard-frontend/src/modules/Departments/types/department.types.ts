@@ -10,7 +10,7 @@ export type DepartmentName =
   | 'Sales'
   | 'Administration';
 
-export type DepartmentStatus = 'Active' | 'Under Review' | 'Restructuring';
+export type DepartmentStatus = 'Active' | 'Inactive' | 'Under Review' | 'Restructuring';
 
 export interface TeamLeadMember {
   id: string;
@@ -41,12 +41,14 @@ export interface DepartmentEmployee {
 
 export interface DepartmentItem {
   id: string;
+  backendId?: number;
   name: DepartmentName;
   description: string;
   teamLeads: TeamLeadMember[];
   teamLeadCount: number;
   teamLead: TeamLeadMember;
   totalEmployees: number;
+  activeEmployees?: number;
   activeProjectsCount: number;
   activeProjectsLabel: string;
   status: DepartmentStatus;
@@ -77,7 +79,8 @@ export interface DepartmentActivity {
 
 export interface DepartmentSummaryMetrics {
   totalDepartments: number; // 4
-  totalEmployees: number; // 125
+  totalEmployees: number;
+  activeEmployees: number;
   totalTeamLeads: number; // Dynamic sum of all team leads across depts
   departmentsWithoutLeads: number; // Dynamic count where teamLeads.length === 0
   activeProjects: number; // 18

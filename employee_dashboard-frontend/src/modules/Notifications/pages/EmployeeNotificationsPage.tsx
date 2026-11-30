@@ -40,6 +40,11 @@ export const EmployeeNotificationsPage: React.FC = () => {
 
   useEffect(() => {
     loadNotifications();
+    const onSync = () => {
+      void loadNotifications();
+    };
+    window.addEventListener('gw:notifications-updated', onSync);
+    return () => window.removeEventListener('gw:notifications-updated', onSync);
   }, [loadNotifications]);
 
   const markRead = async (id: number) => {
@@ -146,7 +151,11 @@ export const EmployeeNotificationsPage: React.FC = () => {
                       </span>
                     )}
                     <span className="text-[12px] text-[#9CA3AF]">
-                      {new Date(n.createdAt).toLocaleString()}
+                      {new Date(n.createdAt).toLocaleString('en-US', {
+                        dateStyle: 'medium',
+                        timeStyle: 'short',
+                        hour12: true,
+                      })}
                     </span>
                   </div>
                   <h3 className="text-[15px] font-semibold text-[#111827]">{n.title}</h3>

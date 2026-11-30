@@ -21,8 +21,10 @@ import {
 } from 'lucide-react';
 import CompanyLogo from '../../components/common/CompanyLogo';
 import { useAuth } from '../../context/AuthContext';
-import { apiClient } from '../../api/apiClient';
+import { apiClient, extractApiError } from '../../api/apiClient';
 import { getAssetUrl } from '../../config/env.config';
+import { useToast } from '../../providers/ToastProvider';
+import { Modal, Button } from '../../components/common/UI';
 import type { NotificationItem } from '../../types/user.types';
 
 const EMPLOYEE_NAV = [
@@ -37,6 +39,7 @@ const EMPLOYEE_NAV = [
 
 export const EmployeeLayout: React.FC = () => {
   const { user, isAuthenticated, logout } = useAuth();
+  const { showToast } = useToast();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -49,6 +52,10 @@ export const EmployeeLayout: React.FC = () => {
   const [searchOpen, setSearchOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [activeSearchIndex, setActiveSearchIndex] = useState(0);
+  const [logoutModalOpen, setLogoutModalOpen] = useState(false);
+  const [logoutWorkCompleted, setLogoutWorkCompleted] = useState('');
+  const [logoutProgressPct, setLogoutProgressPct] = useState(100);
+  const [logoutSubmitting, setLogoutSubmitting] = useState(false);
 
   const notificationRef = useRef<HTMLDivElement>(null);
   const mobileSearchInputRef = useRef<HTMLInputElement>(null);
@@ -149,8 +156,53 @@ export const EmployeeLayout: React.FC = () => {
   };
 
   const handleLogout = async () => {
+    try {
+      const todayRes = await apiClient.get('/attendance/today');
+      const att = todayRes.data?.data;
+      if (att && att.clock_in && !att.clock_out) {
+        try {
+          await apiClient.post('/attendance/clock-out');
+        } catch (err) {
+          const msg = extractApiError(err);
+          if (msg.toLowerCase().includes('work update') || msg.toLowerCase().includes('mandatory')) {
+            setLogoutModalOpen(true);
+            return;
+          }
+        }
+      }
+    } catch {
+      // Allow logout if attendance check cannot be reached
+    }
     await logout();
     navigate('/employee/login', { replace: true });
+  };
+
+  const handleWorkUpdateAndLogout = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!logoutWorkCompleted.trim()) {
+      showToast('Work Completed Today is required before logging out.', 'error');
+      return;
+    }
+    setLogoutSubmitting(true);
+    try {
+      const todayStr = new Date().toISOString().split('T')[0];
+      await apiClient.post('/work-updates', {
+        work_date: todayStr,
+        work_description: logoutWorkCompleted.trim(),
+        progress: logoutProgressPct,
+        hours_spent: 8,
+      });
+      await apiClient.post('/attendance/clock-out');
+      setLogoutModalOpen(false);
+      setLogoutWorkCompleted('');
+      setLogoutProgressPct(100);
+      await logout();
+      navigate('/employee/login', { replace: true });
+    } catch (err) {
+      showToast(extractApiError(err, 'Failed to submit daily work update.'), 'error');
+    } finally {
+      setLogoutSubmitting(false);
+    }
   };
 
   const emp = user?.employee;
@@ -627,6 +679,53 @@ export const EmployeeLayout: React.FC = () => {
           <Outlet />
         </main>
       </div>
+
+      <Modal
+        open={logoutModalOpen}
+        onClose={() => setLogoutModalOpen(false)}
+        title="Submit Daily Work Update Before Logout"
+        subtitle="Please submit Work Completed Today and Progress Percentage to clock out and log out."
+      >
+        <form onSubmit={handleWorkUpdateAndLogout} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Work Completed Today <span className="text-rose-500">*</span>
+            </label>
+            <textarea
+              required
+              rows={3}
+              value={logoutWorkCompleted}
+              onChange={(e) => setLogoutWorkCompleted(e.target.value)}
+              placeholder="Summarize your completed work today..."
+              className="gw-input"
+            />
+          </div>
+          <div>
+            <div className="flex justify-between text-xs font-semibold text-slate-700 mb-1">
+              <label>
+                Progress Percentage <span className="text-rose-500">*</span>
+              </label>
+              <span className="text-blue-600">{logoutProgressPct}%</span>
+            </div>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              value={logoutProgressPct}
+              onChange={(e) => setLogoutProgressPct(Number(e.target.value))}
+              className="w-full accent-blue-600"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="secondary" onClick={() => setLogoutModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={logoutSubmitting}>
+              Submit &amp; Logout
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };

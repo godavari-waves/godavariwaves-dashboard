@@ -9,6 +9,12 @@ export const EMAIL_ERRORS = {
   ALREADY_REGISTERED: 'This email address is already registered.',
 } as const;
 
+export const PERSONAL_EMAIL_ERRORS = {
+  INVALID_GMAIL: 'Please enter a valid Gmail address.',
+  MUST_END_GMAIL: 'Personal email must end with @gmail.com.',
+  ALREADY_EXISTS: 'Personal email already exists.',
+} as const;
+
 export const PHONE_ERRORS = {
   EXACT_10_DIGITS: 'Phone number must contain exactly 10 digits.',
   NUMERIC_ONLY: 'Only numeric values are allowed.',
@@ -26,35 +32,27 @@ export const PASSWORD_ERRORS = {
   MISMATCH: 'Passwords do not match.',
 } as const;
 
-/**
- * Validate Company Email:
- * - Mandatory
- * - No spaces
- * - Valid email format
- * - Must end with @gmail.com
- * - Unique across employees (excluding current employee when editing)
- */
-export function validateCompanyEmail(
+function validateGmailAddress(
   rawEmail: string,
-  existingEmployees: Employee[] = [],
-  excludeEmployeeId?: string
+  invalidMessage: string,
+  mustEndMessage: string
 ): string | null {
   if (!rawEmail || rawEmail.trim().length === 0) {
-    return EMAIL_ERRORS.INVALID_GMAIL;
+    return invalidMessage;
   }
 
   if (/\s/.test(rawEmail)) {
-    return EMAIL_ERRORS.INVALID_GMAIL;
+    return invalidMessage;
   }
 
   if (!GENERAL_EMAIL_REGEX.test(rawEmail)) {
-    return EMAIL_ERRORS.INVALID_GMAIL;
+    return invalidMessage;
   }
 
   const lower = rawEmail.toLowerCase();
   const parts = lower.split('@');
   if (parts.length !== 2 || parts[1] !== 'gmail.com') {
-    return EMAIL_ERRORS.MUST_END_GMAIL;
+    return mustEndMessage;
   }
 
   const localPart = parts[0];
@@ -64,9 +62,29 @@ export function validateCompanyEmail(
     localPart.endsWith('.') ||
     localPart.includes('..')
   ) {
-    return EMAIL_ERRORS.INVALID_GMAIL;
+    return invalidMessage;
   }
 
+  return null;
+}
+
+/**
+ * Validate Company Email:
+ * - Mandatory, no spaces, valid email format, @gmail.com only, unique across employees
+ */
+export function validateCompanyEmail(
+  rawEmail: string,
+  existingEmployees: Employee[] = [],
+  excludeEmployeeId?: string
+): string | null {
+  const formatErr = validateGmailAddress(
+    rawEmail,
+    EMAIL_ERRORS.INVALID_GMAIL,
+    EMAIL_ERRORS.MUST_END_GMAIL
+  );
+  if (formatErr) return formatErr;
+
+  const lower = rawEmail.toLowerCase();
   const isDuplicate = existingEmployees.some(
     (emp) =>
       !emp.isDeleted &&
@@ -82,11 +100,39 @@ export function validateCompanyEmail(
 }
 
 /**
+ * Validate Personal Email:
+ * - Mandatory, no spaces, valid email format, @gmail.com only, unique across employees' personal emails
+ */
+export function validatePersonalEmail(
+  rawEmail: string,
+  existingEmployees: Employee[] = [],
+  excludeEmployeeId?: string
+): string | null {
+  const formatErr = validateGmailAddress(
+    rawEmail,
+    PERSONAL_EMAIL_ERRORS.INVALID_GMAIL,
+    PERSONAL_EMAIL_ERRORS.MUST_END_GMAIL
+  );
+  if (formatErr) return formatErr;
+
+  const lower = rawEmail.toLowerCase();
+  const isDuplicate = existingEmployees.some(
+    (emp) =>
+      !emp.isDeleted &&
+      emp.id !== excludeEmployeeId &&
+      (emp.personalEmail || '').trim().toLowerCase() === lower
+  );
+
+  if (isDuplicate) {
+    return PERSONAL_EMAIL_ERRORS.ALREADY_EXISTS;
+  }
+
+  return null;
+}
+
+/**
  * Validate Phone Number:
- * - Mandatory
- * - Numeric only (no alphabets, special characters, or spaces)
- * - Exactly 10 digits
- * - Unique across employees (excluding current employee when editing)
+ * - Mandatory, numeric only, exactly 10 digits, unique across employees
  */
 export function validatePhoneNumber(
   rawPhone: string,
@@ -121,12 +167,7 @@ export function validatePhoneNumber(
 
 /**
  * Validate Strong Password Policy:
- * - At least 8 characters
- * - No spaces
- * - At least one uppercase (A-Z)
- * - At least one lowercase (a-z)
- * - At least one digit (0-9)
- * - At least one special character (!@#$%^&*()_+-=?.,)
+ * - At least 8 chars, no spaces, uppercase, lowercase, digit, special char
  */
 export function validatePassword(password: string): string | null {
   if (!password || password.length === 0) {
@@ -160,11 +201,6 @@ export function validatePassword(password: string): string | null {
   return null;
 }
 
-/**
- * Validate Confirm Password:
- * - Required
- * - Must match password exactly
- */
 export function validateConfirmPassword(
   password: string,
   confirmPassword: string
@@ -180,9 +216,6 @@ export function validateConfirmPassword(
   return null;
 }
 
-/**
- * Validate Required Text Field (e.g. First Name, Last Name)
- */
 export function validateRequiredText(value: string, label: string): string | null {
   if (!value || value.trim().length === 0) {
     return `${label} is required.`;
@@ -190,9 +223,6 @@ export function validateRequiredText(value: string, label: string): string | nul
   return null;
 }
 
-/**
- * Validate Employee ID: required and unique
- */
 export function validateEmployeeId(
   employeeId: string,
   existingEmployees: Employee[] = [],

@@ -30,6 +30,7 @@ import {
   Briefcase,
 } from 'lucide-react';
 import { DepartmentItem } from '../types/department.types';
+import { getDepartmentStatusStyle } from '../constants/department.constants';
 
 interface DepartmentCardGridProps {
   departments: DepartmentItem[];
@@ -56,6 +57,8 @@ export const DepartmentCardGrid: React.FC<DepartmentCardGridProps> = ({
       {departments.map((dept, index) => {
         const IconComponent = ICON_MAP[dept.iconName] || Building2;
         const isMarketing = dept.name === 'Digital Marketing';
+        const statusStyle = getDepartmentStatusStyle(dept.status);
+        const activeCount = dept.activeEmployees ?? dept.totalEmployees;
 
         return (
           <motion.div
@@ -81,13 +84,13 @@ export const DepartmentCardGrid: React.FC<DepartmentCardGridProps> = ({
                       {dept.name}
                     </h3>
                     <p className="text-xs text-[#6B7280]">
-                      Status : <span className="font-semibold text-emerald-600">{dept.status}</span>
+                      Status : <span className={`font-semibold ${statusStyle.text}`}>{dept.status}</span>
                     </p>
                   </div>
                 </div>
 
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${statusStyle.badge}`}>
+                  <span className={`w-1.5 h-1.5 rounded-full ${statusStyle.dot}`} />
                   {dept.status}
                 </span>
               </div>
@@ -106,7 +109,9 @@ export const DepartmentCardGrid: React.FC<DepartmentCardGridProps> = ({
                   <span className="text-base font-extrabold text-[#111827] block">
                     {dept.totalEmployees}
                   </span>
-                  <span className="text-[9px] text-slate-400">Total Staff</span>
+                  <span className={`text-[9px] font-semibold ${activeCount > 0 ? 'text-emerald-600' : 'text-slate-400'}`}>
+                    {activeCount} Active
+                  </span>
                 </div>
 
                 <div className="border-x border-slate-200">
@@ -149,7 +154,9 @@ export const DepartmentCardGrid: React.FC<DepartmentCardGridProps> = ({
                     ))}
                   </div>
                   <span className="text-xs font-semibold text-slate-700">
-                    {dept.teamLeads.map((tl) => tl.name.split(' ')[0]).join(', ')}
+                    {dept.teamLeads.length > 0
+                      ? dept.teamLeads.map((tl) => tl.name.split(' ')[0]).join(', ')
+                      : 'No Team Lead Assigned'}
                   </span>
                 </div>
 

@@ -104,6 +104,10 @@ export const AdminLeaveManagementPage: React.FC = () => {
 
     fetchSync();
     const interval = setInterval(fetchSync, 15000);
+    const onSync = () => {
+      void fetchSync();
+    };
+    window.addEventListener('gw:hrms-sync', onSync);
 
     const unsubscribe = leaveService.subscribe((updatedRequests) => {
       setRequests(updatedRequests);
@@ -113,6 +117,7 @@ export const AdminLeaveManagementPage: React.FC = () => {
     return () => {
       mounted = false;
       clearInterval(interval);
+      window.removeEventListener('gw:hrms-sync', onSync);
       unsubscribe();
     };
   }, []);

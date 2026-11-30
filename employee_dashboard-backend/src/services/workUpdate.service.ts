@@ -1,9 +1,10 @@
 import { Op } from 'sequelize';
-import { WorkUpdate, Employee, Department } from '../models';
+import { WorkUpdate, Employee, EmployeeHistory, Department } from '../models';
 import { AppError } from '../utils/appError.util';
 import { getTodayDateString } from '../utils/dateUtils.util';
 import notificationService from './notification.service';
 import auditLogService from './auditLog.service';
+import emitHrmsSync from '../utils/syncEmitter.util';
 
 export class WorkUpdateService {
   public async submitWorkUpdate(
@@ -19,11 +20,20 @@ export class WorkUpdateService {
     }
   ) {
     if (!dto.work_description?.trim()) {
-      throw new AppError('Work description is required.', 400);
+      throw new AppError('Work Completed Today is required.', 400);
+    }
+    if (
+      dto.progress === undefined ||
+      dto.progress === null ||
+      Number.isNaN(Number(dto.progress)) ||
+      Number(dto.progress) < 0 ||
+      Number(dto.progress) > 100
+    ) {
+      throw new AppError('Progress Percentage (0 to 100) is required.', 400);
     }
 
     const workDate = dto.work_date || getTodayDateString();
-    const progress = Math.min(100, Math.max(0, Number(dto.progress ?? 0)));
+    const progress = Math.min(100, Math.max(0, Number(dto.progress)));
     const hoursSpent = Math.min(24, Math.max(0, Number(dto.hours_spent ?? 0)));
 
     const update = await WorkUpdate.create({
@@ -38,12 +48,30 @@ export class WorkUpdateService {
     });
 
     const emp = await Employee.findByPk(employeeId);
-    await notificationService.notifyAdmins(
-      'WorkUpdate',
-      'New Daily Work Update',
-      `${emp?.full_name || 'An employee'} submitted a daily work update for ${workDate}.`,
-      '/admin/work-updates'
-    );
+    await EmployeeHistory.create({
+      employee_id: employeeId,
+      event_type: 'WorkUpdateSubmitted',
+      title: 'Daily Work Update Submitted',
+      description: `Submitted work update for ${workDate} (${progress}% progress).`,
+      new_value: `${progress}%`,
+      performed_by: userId,
+    });
+
+    await Promise.all([
+      notificationService.notifyAdmins(
+        'WorkUpdate',
+        'Daily Work Update Submitted',
+        `${emp?.full_name || 'An employee'} submitted a daily work update for ${workDate} (${progress}% progress).`,
+        '/admin/work-updates'
+      ),
+      notificationService.notifyEmployee(
+        employeeId,
+        'WorkUpdate',
+        'Daily Work Update Submitted',
+        `Your daily work update for ${workDate} (${progress}% progress) has been submitted.`,
+        '/employee/work-updates'
+      ),
+    ]);
 
     await auditLogService.log({
       userId,
@@ -53,6 +81,7 @@ export class WorkUpdateService {
       newValues: { workDate, progress, hoursSpent },
     });
 
+    emitHrmsSync('work_update', 'SUBMITTED', { employeeId, workDate, progress });
     return update;
   }
 

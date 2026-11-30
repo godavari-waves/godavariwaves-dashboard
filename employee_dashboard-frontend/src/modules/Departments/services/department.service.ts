@@ -14,93 +14,171 @@ import {
 import {
   INITIAL_DEPARTMENTS,
   INITIAL_DEPARTMENT_ACTIVITIES,
-  INITIAL_DEPARTMENT_EMPLOYEES,
   DEPARTMENT_ANALYTICS_DATA,
 } from '../constants/department.constants';
 import { employeeService } from '../../Employee/services/employee.service';
 import { Employee } from '../../Employee/types/employee.types';
 import notificationService from '../../Notifications/services/notification.service';
 import hrmsApi from '../../../services/hrmsApi.service';
+import { getStoredToken } from '../../../api/apiClient';
+import { getAssetUrl } from '../../../config/env.config';
 
-const DEPARTMENTS_STORAGE_KEY = 'ems_departments_v2';
+const DEPARTMENTS_STORAGE_KEY = 'ems_departments_v3';
 const DEPT_ACTIVITIES_KEY = 'ems_department_activities_v2';
+
+const buildUnassignedLead = (department: DepartmentName): TeamLeadMember => ({
+  id: 'none',
+  employeeId: 'EMP-000',
+  name: 'Unassigned',
+  email: 'none@company.com',
+  companyEmail: 'none@company.com',
+  avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
+  phone: 'N/A',
+  designation: 'No Active Lead',
+  assignedDate: 'N/A',
+  status: 'Inactive',
+  department,
+});
 
 class DepartmentService {
   /**
-   * Get all 4 system departments with automatic inactive lead purge
+   * Synchronize departments with live MySQL backend & live employee directory
    */
-  public getDepartments(): DepartmentItem[] {
+  public async syncFromBackend(): Promise<DepartmentItem[]> {
+    if (!getStoredToken()) return this.getDepartments();
     try {
-      const stored = localStorage.getItem(DEPARTMENTS_STORAGE_KEY);
-      let departments: DepartmentItem[] = stored ? JSON.parse(stored) : INITIAL_DEPARTMENTS;
+      await employeeService.syncFromBackend().catch(() => {});
+      const apiDepts = await hrmsApi.listDepartments();
+      if (!Array.isArray(apiDepts) || apiDepts.length === 0) {
+        return this.getDepartments();
+      }
 
-      // Apply Automatic Business Rule: Purge inactive/deactivated employees from Team Leads
-      departments = this.purgeInactiveTeamLeads(departments);
+      const existing = this.readStoredDepartments();
+      const synced: DepartmentItem[] = apiDepts.map((raw: Record<string, unknown>) => {
+        const name = String(raw.name || '') as DepartmentName;
+        const base =
+          existing.find((d) => d.name === name) ||
+          INITIAL_DEPARTMENTS.find((d) => d.name === name) ||
+          INITIAL_DEPARTMENTS[0];
 
-      return departments;
+        const rawLeads = Array.isArray(raw.teamLeads) ? (raw.teamLeads as Array<Record<string, unknown>>) : [];
+        const mappedLeads: TeamLeadMember[] = rawLeads.map((tl) => {
+          const pic = tl.avatar ? getAssetUrl(String(tl.avatar)) || String(tl.avatar) : '';
+          return {
+            id: String(tl.id || `tl-${tl.employeeId || Date.now()}`),
+            employeeId: String(tl.employeeCode || tl.employeeId || ''),
+            name: String(tl.name || 'Team Lead'),
+            avatar: pic || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
+            designation: String(tl.designation || 'Team Lead'),
+            email: String(tl.companyEmail || ''),
+            companyEmail: String(tl.companyEmail || ''),
+            phone: String(tl.phone || 'N/A'),
+            assignedDate: tl.assignedDate ? String(tl.assignedDate).slice(0, 10) : '',
+            status: tl.status === 'Active' ? 'Active' : 'Inactive',
+            department: name,
+          };
+        });
+
+        const totalEmployees = Number(raw.totalEmployees ?? 0);
+        const activeEmployees = Number(raw.activeEmployees ?? 0);
+        const activeProjectsCount = Number(raw.active_projects_count ?? base.activeProjectsCount ?? 0);
+
+        return {
+          ...base,
+          backendId: Number(raw.id),
+          name,
+          description: raw.description ? String(raw.description) : base.description,
+          monthlyTarget: raw.monthly_target ? String(raw.monthly_target) : base.monthlyTarget,
+          totalEmployees,
+          activeEmployees,
+          activeProjectsCount,
+          teamLeads: mappedLeads,
+          teamLeadCount: mappedLeads.length,
+          teamLead: mappedLeads[0] || buildUnassignedLead(name),
+          status:
+            base.status === 'Under Review' || base.status === 'Restructuring'
+              ? base.status
+              : activeEmployees > 0
+              ? 'Active'
+              : 'Inactive',
+        };
+      });
+
+      localStorage.setItem(DEPARTMENTS_STORAGE_KEY, JSON.stringify(synced));
+      return this.applyLiveEmployeeStats(synced);
     } catch {
-      return INITIAL_DEPARTMENTS;
+      return this.getDepartments();
     }
   }
 
-  /**
-   * Automatic Business Rule:
-   * If an employee becomes Deactivated or Inactive, automatically remove them from Team Leads
-   * while preserving the employee record in history/audit logs.
-   */
-  private purgeInactiveTeamLeads(departments: DepartmentItem[]): DepartmentItem[] {
+  private readStoredDepartments(): DepartmentItem[] {
     try {
-      const allEmployees: Employee[] = employeeService.getEmployees();
-      let hasChanges = false;
+      const stored = localStorage.getItem(DEPARTMENTS_STORAGE_KEY);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // Fallback to template defaults
+    }
+    return INITIAL_DEPARTMENTS.map((d) => ({
+      ...d,
+      teamLeads: [],
+      teamLeadCount: 0,
+      teamLead: buildUnassignedLead(d.name),
+      totalEmployees: 0,
+      activeEmployees: 0,
+      status: 'Inactive',
+    }));
+  }
 
-      const updatedDepartments = departments.map((dept) => {
-        const activeLeads = dept.teamLeads.filter((lead) => {
-          // Check if employee is still active and not soft-deleted
-          const emp = allEmployees.find(
-            (e) => e.employeeId === lead.employeeId || e.companyEmail === lead.companyEmail
-          );
+  /**
+   * Recompute department headcount, active count, active status, and valid team leads
+   * strictly from the live non-deleted employee roster.
+   */
+  private applyLiveEmployeeStats(departments: DepartmentItem[]): DepartmentItem[] {
+    const allEmployees: Employee[] = employeeService.getEmployees();
 
-          if (emp) {
-            const isPurged = emp.isDeleted || emp.status === 'Inactive';
-            if (isPurged) {
-              hasChanges = true;
-              return false;
-            }
-          }
-          return lead.status === 'Active';
-        });
+    return departments.map((dept) => {
+      const deptEmployees = allEmployees.filter((e) => e.department === dept.name);
+      const totalEmployees = deptEmployees.length;
+      const activeEmployees = deptEmployees.filter((e) => e.status === 'Active').length;
 
-        if (activeLeads.length !== dept.teamLeads.length) {
-          return {
-            ...dept,
-            teamLeads: activeLeads,
-            teamLeadCount: activeLeads.length,
-            teamLead: activeLeads[0] || {
-              id: 'none',
-              employeeId: 'EMP-000',
-              name: 'Unassigned',
-              email: 'none@company.com',
-              companyEmail: 'none@company.com',
-              avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
-              phone: 'N/A',
-              designation: 'No Active Lead',
-              assignedDate: 'N/A',
-              status: 'Inactive',
-              department: dept.name,
-            },
-          };
-        }
-        return dept;
+      const validLeads = (dept.teamLeads || []).filter((lead) => {
+        const match = allEmployees.find(
+          (e) =>
+            (lead.employeeId && e.employeeId === lead.employeeId) ||
+            (lead.companyEmail && e.companyEmail === lead.companyEmail) ||
+            e.id === lead.employeeId
+        );
+        return Boolean(match && !match.isDeleted && match.status === 'Active' && match.department === dept.name);
       });
 
-      if (hasChanges) {
-        localStorage.setItem(DEPARTMENTS_STORAGE_KEY, JSON.stringify(updatedDepartments));
-      }
+      const computedStatus: DepartmentItem['status'] =
+        dept.status === 'Under Review' || dept.status === 'Restructuring'
+          ? dept.status
+          : activeEmployees > 0
+          ? 'Active'
+          : 'Inactive';
 
-      return updatedDepartments;
-    } catch {
-      return departments;
-    }
+      return {
+        ...dept,
+        totalEmployees,
+        activeEmployees,
+        status: computedStatus,
+        teamLeads: validLeads,
+        teamLeadCount: validLeads.length,
+        teamLead: validLeads[0] || buildUnassignedLead(dept.name),
+      };
+    });
+  }
+
+  /**
+   * Get all system departments with live employee counts, active counts, and team lead filtering
+   */
+  public getDepartments(): DepartmentItem[] {
+    const base = this.readStoredDepartments();
+    return this.applyLiveEmployeeStats(base);
   }
 
   /**
@@ -274,19 +352,7 @@ class DepartmentService {
     dept.teamLeadCount = dept.teamLeads.length;
 
     // Update primary pointer
-    dept.teamLead = dept.teamLeads[0] || {
-      id: 'none',
-      employeeId: 'EMP-000',
-      name: 'Unassigned',
-      email: 'none@company.com',
-      companyEmail: 'none@company.com',
-      avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
-      phone: 'N/A',
-      designation: 'No Active Lead',
-      assignedDate: 'N/A',
-      status: 'Inactive',
-      department: dept.name,
-    };
+    dept.teamLead = dept.teamLeads[0] || buildUnassignedLead(dept.name);
 
     departments[deptIndex] = dept;
     localStorage.setItem(DEPARTMENTS_STORAGE_KEY, JSON.stringify(departments));
@@ -352,40 +418,51 @@ class DepartmentService {
   }
 
   /**
-   * Get employee roster for a specific department
+   * Get employee roster for a specific department directly from live employees
    */
   public getEmployeesByDepartment(departmentName: DepartmentName): DepartmentEmployee[] {
-    return INITIAL_DEPARTMENT_EMPLOYEES.filter(
-      (emp) => emp.department === departmentName
-    );
+    return employeeService
+      .getEmployees()
+      .filter((emp) => emp.department === departmentName && !emp.isDeleted)
+      .map((emp) => ({
+        id: emp.id,
+        employeeId: emp.employeeId,
+        name: `${emp.firstName} ${emp.lastName}`.trim(),
+        avatar:
+          emp.photoUrl ||
+          'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
+        designation: emp.designation,
+        department: emp.department as DepartmentName,
+        email: emp.companyEmail,
+        phone: emp.mobileNumber || 'N/A',
+        joiningDate: emp.joiningDate || '-',
+        status: emp.status === 'Active' ? 'Active' : 'Inactive',
+      }));
   }
 
   /**
-   * Get Dashboard Summary Metrics
-   * - Total Departments
-   * - Total Employees
-   * - Total Team Leads
-   * - Departments Without Team Leads
-   * - Active Projects
+   * Get Dashboard Summary Metrics strictly computed from live employees & departments
    */
   public getSummaryMetrics(): DepartmentSummaryMetrics {
     const departments = this.getDepartments();
     const totalEmployees = departments.reduce((acc, d) => acc + d.totalEmployees, 0);
+    const activeEmployees = departments.reduce((acc, d) => acc + (d.activeEmployees ?? 0), 0);
     const activeProjects = departments.reduce((acc, d) => acc + d.activeProjectsCount, 0);
     const totalTeamLeads = departments.reduce((acc, d) => acc + d.teamLeadCount, 0);
     const departmentsWithoutLeads = departments.filter((d) => d.teamLeadCount === 0).length;
 
-    const software = departments.find((d) => d.name === 'Software Development')?.totalEmployees || 48;
-    const marketing = departments.find((d) => d.name === 'Digital Marketing')?.totalEmployees || 32;
-    const sales = departments.find((d) => d.name === 'Sales')?.totalEmployees || 30;
-    const admin = departments.find((d) => d.name === 'Administration')?.totalEmployees || 15;
+    const software = departments.find((d) => d.name === 'Software Development')?.totalEmployees ?? 0;
+    const marketing = departments.find((d) => d.name === 'Digital Marketing')?.totalEmployees ?? 0;
+    const sales = departments.find((d) => d.name === 'Sales')?.totalEmployees ?? 0;
+    const admin = departments.find((d) => d.name === 'Administration')?.totalEmployees ?? 0;
 
     return {
-      totalDepartments: 4,
-      totalEmployees: totalEmployees || 125,
+      totalDepartments: departments.length,
+      totalEmployees,
+      activeEmployees,
       totalTeamLeads,
       departmentsWithoutLeads,
-      activeProjects: activeProjects || 18,
+      activeProjects,
       softwareEmployees: software,
       marketingEmployees: marketing,
       salesEmployees: sales,

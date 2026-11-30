@@ -94,6 +94,21 @@ export class AttendanceController {
     }
   }
 
+  public async exportAdminAttendance(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+      const buffer = await attendanceService.exportAdminAttendanceExcel(rows);
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader('Content-Disposition', 'attachment; filename="attendance_report.xlsx"');
+      res.send(buffer);
+    } catch (error) {
+      next(error);
+    }
+  }
+
   public async adminList(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const data = await attendanceService.adminListAttendance({

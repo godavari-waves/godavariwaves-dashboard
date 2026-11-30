@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Download, ExternalLink, FileText, MessageSquareText, Paperclip, X } from 'lucide-react';
 import type { WorkUpdateRow } from '../types/workUpdate.types';
+import { formatTime12Hour } from '../../../helpers/attendance.helper';
 
 interface WorkUpdateDetailsDrawerProps {
   row: WorkUpdateRow;
@@ -11,9 +12,10 @@ interface WorkUpdateDetailsDrawerProps {
 
 const formatDateTime = (value: string | null | undefined): string => {
   if (!value) return '—';
-  return new Intl.DateTimeFormat('en', {
+  return new Intl.DateTimeFormat('en-US', {
     dateStyle: 'medium',
     timeStyle: 'short',
+    hour12: true,
   }).format(new Date(value));
 };
 
@@ -106,7 +108,7 @@ function WorkUpdateDetailsDrawer({
                   <div className="rounded-xl bg-slate-50 p-3">
                     <p className="text-[10px] font-medium text-slate-500">Submitted</p>
                     <p className="mt-1 text-xs font-bold text-slate-800">{formatDateTime(update.submittedAt)}</p>
-                    <p className="mt-2 text-[10px] text-slate-500">Logout: {row.logoutTime ?? 'Not logged out'}</p>
+                    <p className="mt-2 text-[10px] text-slate-500">Logout: {formatTime12Hour(row.logoutTime, 'Not logged out')}</p>
                   </div>
                 </div>
                 {update.remainingWork && (

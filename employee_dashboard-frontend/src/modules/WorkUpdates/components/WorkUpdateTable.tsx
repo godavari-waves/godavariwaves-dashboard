@@ -1,5 +1,6 @@
 import { ExternalLink, Eye, MessageSquareText, Paperclip, UserRound } from 'lucide-react';
 import type { WorkUpdateRow, WorkUpdateStatus } from '../types/workUpdate.types';
+import { formatTime12Hour } from '../../../helpers/attendance.helper';
 
 interface WorkUpdateTableProps {
   rows: WorkUpdateRow[];
@@ -16,11 +17,12 @@ const statusClass: Record<WorkUpdateStatus, string> = {
 
 const formatDateTime = (value: string | null | undefined): string => {
   if (!value) return '—';
-  return new Intl.DateTimeFormat('en', {
+  return new Intl.DateTimeFormat('en-US', {
     month: 'short',
     day: 'numeric',
     hour: 'numeric',
     minute: '2-digit',
+    hour12: true,
   }).format(new Date(value));
 };
 
@@ -144,7 +146,7 @@ function WorkUpdateTable({ rows, onView, onAddRemark }: WorkUpdateTableProps) {
                   </td>
                   <td className="px-4 py-4"><ProgressBar value={row.update?.progressPercentage ?? null} /></td>
                   <td className="whitespace-nowrap px-4 py-4">{formatDateTime(row.update?.submittedAt)}</td>
-                  <td className="whitespace-nowrap px-4 py-4">{row.logoutTime ?? '—'}</td>
+                  <td className="whitespace-nowrap px-4 py-4">{formatTime12Hour(row.logoutTime, '—')}</td>
                   <td className="px-4 py-4"><StatusBadge status={row.status} /></td>
                   <td className="px-4 py-4">
                     <div className="flex justify-end gap-1">
@@ -222,7 +224,7 @@ function WorkUpdateTable({ rows, onView, onAddRemark }: WorkUpdateTableProps) {
                   <ProgressBar value={row.update?.progressPercentage ?? null} />
                   <div className="text-[10px] text-slate-500">
                     <p>Submitted: {formatDateTime(row.update?.submittedAt)}</p>
-                    <p className="mt-1">Logout: {row.logoutTime ?? '—'}</p>
+                    <p className="mt-1">Logout: {formatTime12Hour(row.logoutTime, '—')}</p>
                   </div>
                 </div>
                 <div className="mt-3 flex justify-end gap-2 border-t border-slate-100 pt-3">

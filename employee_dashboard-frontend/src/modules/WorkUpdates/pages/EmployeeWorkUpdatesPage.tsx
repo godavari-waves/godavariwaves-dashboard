@@ -47,6 +47,11 @@ export const EmployeeWorkUpdatesPage: React.FC = () => {
 
   useEffect(() => {
     loadUpdates();
+    const onSync = () => {
+      void loadUpdates();
+    };
+    window.addEventListener('gw:hrms-sync', onSync);
+    return () => window.removeEventListener('gw:hrms-sync', onSync);
   }, [loadUpdates]);
 
   const openNewModal = useCallback(() => {
@@ -263,7 +268,7 @@ export const EmployeeWorkUpdatesPage: React.FC = () => {
 
           <div>
             <label className="block text-[13px] font-semibold text-[#374151] mb-1.5">
-              Work Description
+              Work Completed Today <span className="text-rose-500">*</span>
             </label>
             <textarea
               rows={4}
@@ -290,7 +295,9 @@ export const EmployeeWorkUpdatesPage: React.FC = () => {
 
           <div>
             <div className="flex justify-between text-[13px] font-semibold text-[#374151] mb-1.5">
-              <label>Work Progress</label>
+              <label>
+                Progress Percentage <span className="text-rose-500">*</span>
+              </label>
               <span className="text-[#2563EB]">{progress}%</span>
             </div>
             <input

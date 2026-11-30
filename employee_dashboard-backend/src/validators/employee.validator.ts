@@ -9,6 +9,12 @@ export const EMAIL_ERRORS = {
   ALREADY_REGISTERED: 'This email address is already registered.',
 } as const;
 
+export const PERSONAL_EMAIL_ERRORS = {
+  INVALID_GMAIL: 'Please enter a valid Gmail address.',
+  MUST_END_GMAIL: 'Personal email must end with @gmail.com.',
+  ALREADY_EXISTS: 'Personal email already exists.',
+} as const;
+
 export const PHONE_ERRORS = {
   EXACT_10_DIGITS: 'Phone number must contain exactly 10 digits.',
   NUMERIC_ONLY: 'Only numeric values are allowed.',
@@ -26,26 +32,46 @@ export const PASSWORD_ERRORS = {
   MISMATCH: 'Passwords do not match.',
 } as const;
 
-export function validateCompanyEmailFormat(rawEmail: unknown): string | null {
+function validateGmailFormat(
+  rawEmail: unknown,
+  invalidMessage: string,
+  mustEndMessage: string
+): string | null {
   if (typeof rawEmail !== 'string' || rawEmail.trim().length === 0) {
-    return EMAIL_ERRORS.INVALID_GMAIL;
+    return invalidMessage;
   }
   if (/\s/.test(rawEmail)) {
-    return EMAIL_ERRORS.INVALID_GMAIL;
+    return invalidMessage;
   }
   if (!GENERAL_EMAIL_REGEX.test(rawEmail)) {
-    return EMAIL_ERRORS.INVALID_GMAIL;
+    return invalidMessage;
   }
   const lower = rawEmail.toLowerCase();
   const parts = lower.split('@');
   if (parts.length !== 2 || parts[1] !== 'gmail.com') {
-    return EMAIL_ERRORS.MUST_END_GMAIL;
+    return mustEndMessage;
   }
   const localPart = parts[0];
   if (!localPart || localPart.startsWith('.') || localPart.endsWith('.') || localPart.includes('..')) {
-    return EMAIL_ERRORS.INVALID_GMAIL;
+    return invalidMessage;
   }
   return null;
+}
+
+export function validateCompanyEmailFormat(rawEmail: unknown): string | null {
+  return validateGmailFormat(
+    rawEmail,
+    EMAIL_ERRORS.INVALID_GMAIL,
+    EMAIL_ERRORS.MUST_END_GMAIL
+  );
+}
+
+export function validatePersonalEmailFormat(rawEmail: unknown): string | null {
+  return validateGmailFormat(
+    rawEmail,
+    PERSONAL_EMAIL_ERRORS.INVALID_GMAIL,
+    PERSONAL_EMAIL_ERRORS.MUST_END_GMAIL
+  );
 }
 
 export function validatePhoneFormat(rawPhone: unknown): string | null {
@@ -91,6 +117,7 @@ export const createEmployeeSchema = z
     first_name: z.string({ required_error: 'First name is required.' }).trim().min(1, 'First name is required.'),
     last_name: z.string({ required_error: 'Last name is required.' }).trim().min(1, 'Last name is required.'),
     company_email: z.unknown(),
+    personal_email: z.unknown(),
     phone: z.unknown(),
     password: z.unknown().optional(),
     temporary_password: z.unknown().optional(),
@@ -102,6 +129,11 @@ export const createEmployeeSchema = z
     const emailErr = validateCompanyEmailFormat(data.company_email);
     if (emailErr) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['company_email'], message: emailErr });
+    }
+
+    const personalEmailErr = validatePersonalEmailFormat(data.personal_email);
+    if (personalEmailErr) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['personal_email'], message: personalEmailErr });
     }
 
     const phoneErr = validatePhoneFormat(data.phone);
@@ -137,6 +169,7 @@ export const updateEmployeeSchema = z
     first_name: z.string().trim().min(1, 'First name is required.').optional(),
     last_name: z.string().trim().min(1, 'Last name is required.').optional(),
     company_email: z.unknown().optional(),
+    personal_email: z.unknown().optional(),
     phone: z.unknown().optional(),
     password: z.unknown().optional(),
     confirm_password: z.unknown().optional(),
@@ -148,6 +181,13 @@ export const updateEmployeeSchema = z
       const emailErr = validateCompanyEmailFormat(data.company_email);
       if (emailErr) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['company_email'], message: emailErr });
+      }
+    }
+
+    if (data.personal_email !== undefined) {
+      const personalEmailErr = validatePersonalEmailFormat(data.personal_email);
+      if (personalEmailErr) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['personal_email'], message: personalEmailErr });
       }
     }
 

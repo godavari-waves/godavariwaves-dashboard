@@ -17,6 +17,7 @@ import type { LucideIcon } from 'lucide-react';
 import { apiClient, extractApiError } from '../../../api/apiClient';
 import { useToast } from '../../../providers/ToastProvider';
 import { getAssetUrl } from '../../../config/env.config';
+import { formatLateDuration, formatWorkingTimer } from '../../../helpers/attendance.helper';
 import {
   LoadingSpinner,
   Button,
@@ -70,7 +71,7 @@ const TONE_STYLES: Record<CardTone, { icon: string; accent: string; label: strin
 };
 
 const formatTime = (iso?: string | null) =>
-  iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '--:--';
+  iso ? new Date(iso).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true }) : '--:--';
 
 const EMPTY_DASHBOARD_DATA: DashboardData = {
   employee: {
@@ -83,7 +84,7 @@ const EMPTY_DASHBOARD_DATA: DashboardData = {
   },
   today: new Date().toISOString().split('T')[0],
   summary: {
-    todayAttendanceStatus: 'Not Clocked In',
+    todayAttendanceStatus: 'Not Checked In',
     workingHours: 0,
     totalLeaveBalance: 0,
     pendingTasksCount: 0,
@@ -111,6 +112,7 @@ export const EmployeeDashboardPage: React.FC = () => {
   const [apiNotice, setApiNotice] = useState<string | null>(null);
   const [clockLoading, setClockLoading] = useState(false);
   const [profileImgFailed, setProfileImgFailed] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
     setProfileImgFailed(false);
@@ -142,7 +144,24 @@ export const EmployeeDashboardPage: React.FC = () => {
 
   useEffect(() => {
     loadDashboard();
+    const onSync = () => {
+      void loadDashboard();
+    };
+    window.addEventListener('gw:hrms-sync', onSync);
+    return () => window.removeEventListener('gw:hrms-sync', onSync);
   }, [loadDashboard]);
+
+  const activeClockInIso =
+    data?.todayAttendance?.clock_in && !data?.todayAttendance?.clock_out
+      ? data.todayAttendance.clock_in
+      : null;
+
+  useEffect(() => {
+    if (!activeClockInIso) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [activeClockInIso]);
 
   const handleClockIn = useCallback(async () => {
     setClockLoading(true);
@@ -240,6 +259,13 @@ export const EmployeeDashboardPage: React.FC = () => {
     notifications,
   } = data || EMPTY_DASHBOARD_DATA;
 
+  const liveWorkingHoursDisplay = useMemo(() => {
+    if (todayAttendance?.clock_in && !todayAttendance?.clock_out) {
+      return formatWorkingTimer(todayAttendance.clock_in, nowMs);
+    }
+    return `${Number(summary.workingHours || 0).toFixed(1)}h`;
+  }, [todayAttendance?.clock_in, todayAttendance?.clock_out, summary.workingHours, nowMs]);
+
   const workspaceCards = useMemo<Array<{
     title: string;
     valueDisplay: string;
@@ -250,8 +276,8 @@ export const EmployeeDashboardPage: React.FC = () => {
   }>>(() => [
     {
       title: 'Working Hours Today',
-      valueDisplay: `${Number(summary.workingHours || 0).toFixed(1)}h`,
-      description: 'Logged today',
+      valueDisplay: liveWorkingHoursDisplay,
+      description: todayAttendance?.clock_in && !todayAttendance?.clock_out ? 'Live shift timer' : 'Logged today',
       icon: Timer,
       tone: 'blue',
       to: '/employee/attendance',
@@ -288,7 +314,7 @@ export const EmployeeDashboardPage: React.FC = () => {
       tone: 'violet',
       to: '/employee/work-updates',
     },
-  ], [summary.workingHours, summary.totalLeaveBalance, summary.pendingTasksCount, summary.completedTasksCount, summary.pendingWorkUpdatesCount]);
+  ], [liveWorkingHoursDisplay, todayAttendance?.clock_in, todayAttendance?.clock_out, summary.totalLeaveBalance, summary.pendingTasksCount, summary.completedTasksCount, summary.pendingWorkUpdatesCount]);
 
   const actionCards = useMemo<Array<{
     title: string;
@@ -307,8 +333,8 @@ export const EmployeeDashboardPage: React.FC = () => {
       to: '/employee/leaves',
     },
     {
-      title: 'Late Minutes Today',
-      valueDisplay: `${todayAttendance?.late_minutes || 0}m`,
+      title: 'Late Duration Today',
+      valueDisplay: formatLateDuration(todayAttendance?.late_minutes || 0),
       description: 'Shift punctuality',
       icon: Clock3,
       tone: 'rose',
@@ -521,8 +547,8 @@ export const EmployeeDashboardPage: React.FC = () => {
           </div>
 
           <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4 text-xs text-slate-500">
-            <span>Working Hours: <strong className="text-slate-800">{Number(todayAttendance?.working_hours || summary.workingHours || 0).toFixed(1)}h</strong></span>
-            <span>Late Minutes: <strong className="text-slate-800">{todayAttendance?.late_minutes || 0}m</strong></span>
+            <span>Working Hours: <strong className="text-slate-800">{liveWorkingHoursDisplay}</strong></span>
+            <span>Late Duration: <strong className="text-slate-800">{formatLateDuration(todayAttendance?.late_minutes || 0)}</strong></span>
           </div>
         </section>
 
@@ -544,21 +570,33 @@ export const EmployeeDashboardPage: React.FC = () => {
           <div className="mt-5">
             {leaveOverview.balances.length > 0 ? (
               <ul className="divide-y divide-slate-100">
-                {leaveOverview.balances.map((b) => (
-                  <li className="flex items-center justify-between py-2.5 first:pt-0 last:pb-0" key={b.id}>
-                    <div>
-                      <p className="text-xs font-semibold text-slate-800">
-                        {b.leaveType?.name || 'Leave'}
-                      </p>
-                      <p className="mt-0.5 text-[11px] text-slate-500">
-                        Used {b.used_days} · Allocated {b.allocated_days}
-                      </p>
-                    </div>
-                    <span className="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700">
-                      {b.remaining_days}d left
-                    </span>
-                  </li>
-                ))}
+                {leaveOverview.balances.map((b) => {
+                  const isUnlimited =
+                    Boolean(b.is_unlimited) ||
+                    b.leaveType?.code === 'EL' ||
+                    b.leaveType?.name?.toLowerCase().includes('emergency');
+                  const limit =
+                    b.monthly_limit ??
+                    (b.leaveType?.code === 'CL' ? 1 : b.leaveType?.code === 'SL' ? 2 : Number(b.allocated_days || 0));
+                  const remaining = Number(b.remaining_days ?? 0);
+                  return (
+                    <li className="flex items-center justify-between py-2.5 first:pt-0 last:pb-0" key={b.id}>
+                      <div>
+                        <p className="text-xs font-semibold text-slate-800">
+                          {b.leaveType?.name || 'Leave'}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-slate-500">
+                          {isUnlimited
+                            ? `Used ${b.used_days} · Admin Approval Required`
+                            : `Used ${b.used_days} / ${limit} · Remaining ${remaining} / ${limit}`}
+                        </p>
+                      </div>
+                      <span className="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700">
+                        {isUnlimited ? 'Unlimited' : `${remaining} / ${limit}`}
+                      </span>
+                    </li>
+                  );
+                })}
               </ul>
             ) : (
               <div className="flex min-h-[90px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-4 text-center">

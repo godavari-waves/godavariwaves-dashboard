@@ -1,15 +1,23 @@
 import { Op } from 'sequelize';
 import ExcelJS from 'exceljs';
-import { Attendance, AttendanceLog, Employee, Department, Setting, WorkUpdate } from '../models';
+import { Attendance, AttendanceLog, Employee, EmployeeHistory, Department, Setting, WorkUpdate } from '../models';
 import { AppError } from '../utils/appError.util';
-import { getTodayDateString } from '../utils/dateUtils.util';
+import {
+  formatDateDisplay,
+  formatTime12Hour,
+  formatWorkingDurationText,
+  getTodayDateString,
+} from '../utils/dateUtils.util';
 import {
   calculateLateMinutes,
   calculateWorkingDuration,
   determineAttendanceStatus,
+  formatLateDuration,
 } from '../helpers/attendanceCalculator.helper';
 import { OFFICE_POLICY } from '../constants/officePolicy.constants';
 import auditLogService from './auditLog.service';
+import notificationService from './notification.service';
+import emitHrmsSync from '../utils/syncEmitter.util';
 
 export class AttendanceService {
   private async getOfficePolicySettings() {
@@ -75,6 +83,49 @@ export class AttendanceService {
       ipAddress,
     });
 
+    const emp = await Employee.findByPk(employeeId);
+    const timeStr = formatTime12Hour(now);
+    const lateDuration = formatLateDuration(lateMinutes);
+
+    await EmployeeHistory.create({
+      employee_id: employeeId,
+      event_type: 'ClockIn',
+      title: status === 'Late' ? 'Clock In (Late Arrival)' : 'Clock In (Present)',
+      description:
+        status === 'Late'
+          ? `Clocked in at ${timeStr} (${lateDuration} late)`
+          : `Clocked in on time at ${timeStr}`,
+      new_value: status,
+      performed_by: userId,
+    });
+
+    await notificationService.notifyEmployee(
+      employeeId,
+      'Attendance',
+      'Clock In Recorded',
+      status === 'Late'
+        ? `You clocked in at ${timeStr}. Status: Late (${lateDuration}).`
+        : `You clocked in at ${timeStr}. Status: Present.`,
+      '/employee/attendance'
+    );
+
+    if (lateMinutes > 0) {
+      await notificationService.notifyAdmins(
+        'Attendance',
+        'Late Arrival Alert',
+        `${emp?.full_name || 'An employee'} clocked in late at ${timeStr} (Late Duration: ${lateDuration}).`,
+        '/attendance'
+      );
+    } else {
+      await notificationService.notifyAdmins(
+        'Attendance',
+        'Employee Clock In',
+        `${emp?.full_name || 'An employee'} clocked in at ${timeStr}.`,
+        '/attendance'
+      );
+    }
+
+    emitHrmsSync('attendance', 'CLOCK_IN', { employeeId, date: today, status });
     return attendance;
   }
 
@@ -98,7 +149,13 @@ export class AttendanceService {
         work_date: today,
       },
     });
-    if (!workUpdate || !workUpdate.work_description?.trim()) {
+    if (
+      !workUpdate ||
+      !workUpdate.work_description?.trim() ||
+      workUpdate.progress === null ||
+      workUpdate.progress === undefined ||
+      Number.isNaN(Number(workUpdate.progress))
+    ) {
       throw new AppError(
         'Mandatory Logout Policy: You must submit your Daily Work Update (Work Completed Today and Progress Percentage) before clocking out.',
         422
@@ -135,6 +192,35 @@ export class AttendanceService {
       ipAddress,
     });
 
+    const emp = await Employee.findByPk(employeeId);
+    const outTimeStr = formatTime12Hour(now);
+
+    await EmployeeHistory.create({
+      employee_id: employeeId,
+      event_type: 'ClockOut',
+      title: 'Clock Out Recorded',
+      description: `Clocked out at ${outTimeStr} (${workingHours} hrs worked, Status: ${status})`,
+      new_value: `${workingHours}h`,
+      performed_by: userId,
+    });
+
+    await Promise.all([
+      notificationService.notifyEmployee(
+        employeeId,
+        'Attendance',
+        'Clock Out Recorded',
+        `You clocked out at ${outTimeStr}. Total working hours: ${workingHours}h.`,
+        '/employee/attendance'
+      ),
+      notificationService.notifyAdmins(
+        'Attendance',
+        'Employee Clock Out',
+        `${emp?.full_name || 'An employee'} clocked out at ${outTimeStr} (${workingHours}h worked).`,
+        '/attendance'
+      ),
+    ]);
+
+    emitHrmsSync('attendance', 'CLOCK_OUT', { employeeId, date: today, status, workingHours });
     return attendance;
   }
 
@@ -222,27 +308,101 @@ export class AttendanceService {
     const sheet = workbook.addWorksheet('Attendance History');
 
     sheet.columns = [
-      { header: 'Employee Code', key: 'code', width: 18 },
+      { header: 'Employee ID', key: 'code', width: 16 },
       { header: 'Employee Name', key: 'name', width: 24 },
-      { header: 'Date', key: 'date', width: 14 },
-      { header: 'Clock In', key: 'clockIn', width: 20 },
-      { header: 'Clock Out', key: 'clockOut', width: 20 },
-      { header: 'Working Hours', key: 'hours', width: 15 },
-      { header: 'Late Minutes', key: 'late', width: 14 },
-      { header: 'Status', key: 'status', width: 14 },
+      { header: 'Date', key: 'date', width: 18 },
+      { header: 'Clock In', key: 'clockIn', width: 16 },
+      { header: 'Clock Out', key: 'clockOut', width: 16 },
+      { header: 'Working Hours', key: 'hours', width: 18 },
+      { header: 'Late Duration', key: 'late', width: 22 },
+      { header: 'Status', key: 'status', width: 16 },
     ];
 
+    const headerRow = sheet.getRow(1);
+    headerRow.font = { bold: true };
+    headerRow.alignment = { vertical: 'middle', horizontal: 'left' };
+
     for (const r of records) {
-      sheet.addRow({
+      const computedMinutes =
+        Number(r.working_minutes || 0) > 0
+          ? Number(r.working_minutes)
+          : r.clock_in && r.clock_out
+          ? Math.max(0, Math.round((new Date(r.clock_out).getTime() - new Date(r.clock_in).getTime()) / 60000))
+          : Math.round(Number(r.working_hours || 0) * 60);
+
+      const workingDisplay =
+        r.clock_in && !r.clock_out
+          ? 'In Progress'
+          : formatWorkingDurationText(computedMinutes, Number(r.working_hours || 0));
+
+      const row = sheet.addRow({
         code: employee?.employee_code || '',
         name: employee?.full_name || '',
-        date: r.date,
-        clockIn: r.clock_in ? new Date(r.clock_in).toLocaleTimeString() : '-',
-        clockOut: r.clock_out ? new Date(r.clock_out).toLocaleTimeString() : '-',
-        hours: Number(r.working_hours || 0),
-        late: r.late_minutes || 0,
+        date: formatDateDisplay(r.date),
+        clockIn: formatTime12Hour(r.clock_in),
+        clockOut: formatTime12Hour(r.clock_out),
+        hours: workingDisplay,
+        late: formatLateDuration(Number(r.late_minutes || 0)),
         status: r.status,
       });
+      row.getCell('date').numFmt = '@';
+    }
+
+    const buffer = await workbook.xlsx.writeBuffer();
+    return Buffer.from(buffer);
+  }
+
+  public async exportAdminAttendanceExcel(rows: Array<{
+    date: string;
+    employeeId: string;
+    employeeName: string;
+    department: string;
+    designation: string;
+    loginTime?: string | null;
+    logoutTime?: string | null;
+    workingMinutes?: number;
+    lateMinutes?: number;
+    status: string;
+  }>): Promise<Buffer> {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('Attendance Report');
+
+    sheet.columns = [
+      { header: 'Date', key: 'date', width: 18 },
+      { header: 'Employee ID', key: 'employeeId', width: 16 },
+      { header: 'Employee Name', key: 'employeeName', width: 24 },
+      { header: 'Department', key: 'department', width: 22 },
+      { header: 'Designation', key: 'designation', width: 22 },
+      { header: 'Clock In', key: 'loginTime', width: 16 },
+      { header: 'Clock Out', key: 'logoutTime', width: 16 },
+      { header: 'Working Hours', key: 'workingHours', width: 18 },
+      { header: 'Late Duration', key: 'lateDuration', width: 22 },
+      { header: 'Status', key: 'status', width: 16 },
+    ];
+
+    const headerRow = sheet.getRow(1);
+    headerRow.font = { bold: true };
+    headerRow.alignment = { vertical: 'middle', horizontal: 'left' };
+
+    for (const r of rows) {
+      const workingDisplay =
+        r.loginTime && !r.logoutTime && r.status !== 'Absent'
+          ? 'In Progress'
+          : formatWorkingDurationText(Number(r.workingMinutes || 0), 0);
+
+      const added = sheet.addRow({
+        date: formatDateDisplay(r.date),
+        employeeId: r.employeeId || '-',
+        employeeName: r.employeeName || '-',
+        department: r.department || '-',
+        designation: r.designation || '-',
+        loginTime: formatTime12Hour(r.loginTime),
+        logoutTime: formatTime12Hour(r.logoutTime),
+        workingHours: workingDisplay,
+        lateDuration: formatLateDuration(Number(r.lateMinutes || 0)),
+        status: r.status || '-',
+      });
+      added.getCell('date').numFmt = '@';
     }
 
     const buffer = await workbook.xlsx.writeBuffer();

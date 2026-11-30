@@ -64,6 +64,11 @@ export const EmployeeLeavePage: React.FC = () => {
 
   useEffect(() => {
     loadData();
+    const onSync = () => {
+      void loadData();
+    };
+    window.addEventListener('gw:hrms-sync', onSync);
+    return () => window.removeEventListener('gw:hrms-sync', onSync);
   }, [loadData]);
 
   // Live preview of working days, holidays, weekends, and team leave conflicts
@@ -85,10 +90,60 @@ export const EmployeeLeavePage: React.FC = () => {
     return () => clearTimeout(timer);
   }, [startDate, endDate]);
 
+  const selectedLeaveType = useMemo(
+    () => leaveTypes.find((lt) => lt.id === leaveTypeId) || null,
+    [leaveTypes, leaveTypeId]
+  );
+
+  const selectedBalance = useMemo(
+    () => balances.find((b) => b.leave_type_id === leaveTypeId) || null,
+    [balances, leaveTypeId]
+  );
+
+  const monthlyLimitInfo = useMemo(() => {
+    if (!selectedLeaveType) {
+      return { isUnlimited: false, limit: 0, usedPlusPending: 0, exceeded: false };
+    }
+    const code = (selectedLeaveType.code || '').toUpperCase();
+    const name = (selectedLeaveType.name || '').toLowerCase();
+    const isEmergency = code === 'EL' || name.includes('emergency') || Boolean(selectedBalance?.is_unlimited);
+    if (isEmergency) {
+      return { isUnlimited: true, limit: null, usedPlusPending: 0, exceeded: false };
+    }
+    const limit =
+      selectedBalance?.monthly_limit ?? (code === 'CL' || name.includes('casual') ? 1 : code === 'SL' || name.includes('sick') ? 2 : 1);
+
+    const targetYm = startDate ? startDate.slice(0, 7) : new Date().toISOString().slice(0, 7);
+    const currentYm = new Date().toISOString().slice(0, 7);
+    let usedPlusPending = 0;
+
+    if (targetYm === currentYm && selectedBalance) {
+      usedPlusPending = Number(selectedBalance.used_days || 0) + Number(selectedBalance.pending_days || 0);
+    } else {
+      usedPlusPending = requests
+        .filter(
+          (r) =>
+            r.leave_type_id === leaveTypeId &&
+            (r.status === 'Approved' || r.status === 'Pending') &&
+            r.start_date.slice(0, 7) <= targetYm &&
+            r.end_date.slice(0, 7) >= targetYm
+        )
+        .reduce((sum, r) => sum + Number(r.total_days || 0), 0);
+    }
+
+    const requestedDays = preview?.totalDays || 0;
+    const exceeded = usedPlusPending >= limit || usedPlusPending + requestedDays > limit;
+    return { isUnlimited: false, limit, usedPlusPending, exceeded };
+  }, [selectedLeaveType, selectedBalance, startDate, requests, leaveTypeId, preview?.totalDays]);
+
   const handleApply = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!leaveTypeId || !startDate || !endDate || !reason.trim()) {
       showToast('Please fill all required leave fields.', 'error');
+      return;
+    }
+    if (monthlyLimitInfo.exceeded) {
+      showToast('You have reached your monthly leave limit.', 'error');
       return;
     }
     setSubmitting(true);
@@ -156,7 +211,19 @@ export const EmployeeLeavePage: React.FC = () => {
       {/* Leave Balance Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
         {balances.map((b) => {
-          const pct = b.allocated_days > 0 ? Math.min(100, (Number(b.remaining_days) / Number(b.allocated_days)) * 100) : 0;
+          const isUnlimited =
+            Boolean(b.is_unlimited) ||
+            b.leaveType?.code === 'EL' ||
+            b.leaveType?.name?.toLowerCase().includes('emergency');
+          const limit =
+            b.monthly_limit ??
+            (b.leaveType?.code === 'CL' ? 1 : b.leaveType?.code === 'SL' ? 2 : Number(b.allocated_days || 0));
+          const remaining = Number(b.remaining_days ?? 0);
+          const pct = isUnlimited
+            ? 100
+            : limit > 0
+              ? Math.min(100, (remaining / limit) * 100)
+              : 0;
           return (
             <Card key={b.id} hoverable className="p-6">
               <div className="flex items-start justify-between">
@@ -169,19 +236,39 @@ export const EmployeeLeavePage: React.FC = () => {
                   </h3>
                 </div>
                 <div className="text-right">
-                  <p className="text-[28px] font-bold text-[#2563EB] leading-none">
-                    {b.remaining_days}
-                  </p>
-                  <p className="text-[12px] text-[#6B7280] mt-1">Days Left</p>
+                  {isUnlimited ? (
+                    <>
+                      <p className="text-[22px] font-bold text-[#2563EB] leading-none">
+                        Unlimited
+                      </p>
+                      <p className="text-[11px] text-[#6B7280] mt-1">Admin Approval</p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-[28px] font-bold text-[#2563EB] leading-none">
+                        {remaining} / {limit}
+                      </p>
+                      <p className="text-[12px] text-[#6B7280] mt-1">Remaining</p>
+                    </>
+                  )}
                 </div>
               </div>
               <div className="mt-4 bg-[#F1F5F9] h-2 rounded-full overflow-hidden">
                 <div className="bg-[#2563EB] h-full rounded-full" style={{ width: `${pct}%` }} />
               </div>
               <div className="mt-3 flex items-center justify-between text-[12px] text-[#6B7280]">
-                <span>Allocated: {b.allocated_days}</span>
-                <span>Used: {b.used_days}</span>
-                <span>Pending: {b.pending_days}</span>
+                {isUnlimited ? (
+                  <>
+                    <span>Used: {b.used_days}</span>
+                    <span>History: {b.emergency_history?.length ?? 0}</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Limit: {limit}/mo</span>
+                    <span>Used: {b.used_days}</span>
+                    <span>Pending: {b.pending_days}</span>
+                  </>
+                )}
               </div>
             </Card>
           );
@@ -396,11 +483,28 @@ export const EmployeeLeavePage: React.FC = () => {
             />
           </div>
 
+          {monthlyLimitInfo.exceeded && (
+            <div
+              role="alert"
+              className="p-3.5 rounded-[12px] bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] text-[13px] font-semibold flex items-center gap-2"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>You have reached your monthly leave limit.</span>
+            </div>
+          )}
+
+          {monthlyLimitInfo.isUnlimited && (
+            <div className="p-3 rounded-[12px] bg-[#FFF7ED] border border-[#FDE68A] text-[#B45309] text-[12px] font-medium flex items-center gap-2">
+              <Info className="w-4 h-4 shrink-0" />
+              <span>Emergency Leave is unlimited and requires Admin approval.</span>
+            </div>
+          )}
+
           <div className="flex justify-end gap-2.5 pt-2">
             <Button type="button" variant="secondary" onClick={() => setApplyOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" loading={submitting}>
+            <Button type="submit" loading={submitting} disabled={monthlyLimitInfo.exceeded}>
               Submit Leave Application
             </Button>
           </div>

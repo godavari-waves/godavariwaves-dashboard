@@ -162,6 +162,7 @@ export const EditDepartmentModal: React.FC<EditDepartmentModalProps> = ({
                 className="w-full px-3 py-2 bg-[#F8FAFC] border border-[#E5E7EB] rounded-xl text-xs text-slate-900 focus:outline-none"
               >
                 <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
                 <option value="Under Review">Under Review</option>
                 <option value="Restructuring">Restructuring</option>
               </select>

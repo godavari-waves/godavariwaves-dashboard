@@ -98,6 +98,11 @@ export const ManageEmployeesPage: React.FC = () => {
 
   useEffect(() => {
     refreshEmployees();
+    const onSync = () => {
+      void refreshEmployees();
+    };
+    window.addEventListener('gw:hrms-sync', onSync);
+    return () => window.removeEventListener('gw:hrms-sync', onSync);
   }, []);
 
   useEffect(() => {
@@ -299,12 +304,14 @@ export const ManageEmployeesPage: React.FC = () => {
         first_name: data.firstName,
         last_name: data.lastName,
         company_email: data.companyEmail,
+        personal_email: data.personalEmail,
         phone: data.mobileNumber,
         photo_url: data.photoUrl || undefined,
         profile_picture: data.photoUrl || undefined,
         department_name: data.department,
         designation_title: data.designation,
         role_name: data.role,
+        reporting_manager_type: data.reportingManagerId === 'Admin' ? 'Admin' : 'None',
         employment_type: data.employmentType,
         employment_status: data.status || 'Active',
         joining_date: data.joiningDate,
@@ -337,12 +344,13 @@ export const ManageEmployeesPage: React.FC = () => {
           first_name: updates.firstName,
           last_name: updates.lastName,
           company_email: updates.companyEmail,
+          personal_email: updates.personalEmail,
           phone: updates.mobileNumber,
           gender: updates.gender,
           department_name: updates.department,
           designation_title: updates.designation,
           role_name: updates.role,
-          reporting_manager_id: updates.reportingManagerId ? Number(updates.reportingManagerId) : null,
+          reporting_manager_type: updates.reportingManagerId === 'Admin' ? 'Admin' : 'None',
           photo_url: updates.photoUrl,
           profile_picture: updates.photoUrl,
           employment_type: updates.employmentType,

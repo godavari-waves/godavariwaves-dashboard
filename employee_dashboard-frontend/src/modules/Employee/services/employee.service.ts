@@ -326,7 +326,7 @@ class EmployeeService {
    */
   public async syncFromBackend(): Promise<Employee[]> {
     if (!getStoredToken()) return this.getEmployees();
-    const res = await hrmsApi.listEmployees({ limit: 100 });
+    const res = await hrmsApi.listEmployees({ limit: 500 });
     const rows = Array.isArray(res?.employees) ? res.employees : [];
     const mapped: Employee[] = rows.map((r: Record<string, unknown>) => {
       const dept = r.department as { name?: string } | undefined;
@@ -340,7 +340,13 @@ class EmployeeService {
         firstName: String(r.first_name || ''),
         lastName: String(r.last_name || ''),
         companyEmail: String(r.company_email || ''),
+        personalEmail: r.personal_email ? String(r.personal_email) : '',
         mobileNumber: String(r.phone || ''),
+        gender: (r.gender ? String(r.gender) : 'Male') as Employee['gender'],
+        dateOfBirth: r.date_of_birth ? String(r.date_of_birth) : '',
+        address: r.address ? String(r.address) : '',
+        reportingManagerId: r.reporting_manager_id ? 'Admin' : '',
+        reportingManagerName: r.reporting_manager_id ? 'Admin' : undefined,
         department: (dept?.name || 'Software Development') as Employee['department'],
         designation: String(desig?.title || 'Software Engineer'),
         role: (usr?.role?.name === 'Admin' ? 'Admin' : 'Employee') as Employee['role'],

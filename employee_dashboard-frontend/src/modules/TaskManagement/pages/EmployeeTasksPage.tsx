@@ -372,7 +372,7 @@ export const EmployeeTasksPage: React.FC = () => {
                         <span className="font-semibold text-[#111827]">
                           {u.status || 'Update'} {u.progress !== null ? `(${u.progress}%)` : ''}
                         </span>
-                        <span>{new Date(u.createdAt).toLocaleString()}</span>
+                        <span>{new Date(u.createdAt).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', hour12: true })}</span>
                       </div>
                       <p className="text-[#374151] mt-1">{u.comment}</p>
                       {u.attachment_url && (

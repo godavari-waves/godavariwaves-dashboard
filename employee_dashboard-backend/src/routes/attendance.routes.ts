@@ -19,6 +19,7 @@ router.get('/export', requireEmployee, attendanceController.exportMyAttendance);
 
 // Admin attendance view & direct correction
 router.get('/admin/all', requireAdmin, attendanceController.adminList);
+router.post('/admin/export', requireAdmin, attendanceController.exportAdminAttendance);
 router.post('/admin/correct', requireAdmin, attendanceController.adminDirectCorrect);
 
 export default router;

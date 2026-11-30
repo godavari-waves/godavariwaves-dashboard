@@ -10,6 +10,7 @@ import {
 } from '../types/attendance.types';
 import { OFFICE_POLICY } from '../constants/attendance.constants';
 import { apiClient } from '../../../api/apiClient';
+import { formatTime12Hour } from '../../../helpers/attendance.helper';
 
 const RECORDS_STORAGE_KEY = 'ems_admin_attendance_records_v3';
 const CORRECTIONS_STORAGE_KEY = 'ems_attendance_correction_requests_v3';
@@ -23,14 +24,23 @@ const localDateString = (date: Date): string => {
 };
 
 const timeToMinutes = (time: string): number => {
+  const ampmMatch = time.trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)$/i);
+  if (ampmMatch) {
+    let hours = parseInt(ampmMatch[1], 10);
+    const minutes = parseInt(ampmMatch[2], 10);
+    const period = ampmMatch[3].toUpperCase();
+    if (period === 'PM' && hours < 12) hours += 12;
+    if (period === 'AM' && hours === 12) hours = 0;
+    return hours * 60 + minutes;
+  }
   const [hours, minutes] = time.split(':').map(Number);
-  return hours * 60 + minutes;
+  return (hours || 0) * 60 + (minutes || 0);
 };
 
 const minutesToTime = (minutes: number): string => {
   const hours = Math.floor(minutes / 60);
   const remainder = minutes % 60;
-  return `${String(hours).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`;
+  return formatTime12Hour(`${String(hours).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`);
 };
 
 const calculateAttendance = (
@@ -103,19 +113,21 @@ class AttendanceService {
       const records = res.data?.data?.records;
       if (Array.isArray(records)) {
         const mappedRecords: AttendanceRecord[] = records.map((r: any) => {
+          const workingMins =
+            Number(r.working_minutes || 0) > 0
+              ? Number(r.working_minutes)
+              : r.clock_in && r.clock_out
+              ? Math.max(0, Math.round((new Date(r.clock_out).getTime() - new Date(r.clock_in).getTime()) / 60000))
+              : Math.round(Number(r.working_hours || 0) * 60);
           return {
             id: String(r.id),
             employeeKey: String(r.employee_id),
             date: r.date,
-            loginTime: r.clock_in
-              ? new Date(r.clock_in).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
-              : null,
-            logoutTime: r.clock_out
-              ? new Date(r.clock_out).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
-              : null,
+            loginTime: r.clock_in ? formatTime12Hour(r.clock_in, '') || null : null,
+            logoutTime: r.clock_out ? formatTime12Hour(r.clock_out, '') || null : null,
             status: (r.status === 'Half-Day' ? 'Half Day' : r.status) as AttendanceStatus,
             lateMinutes: Number(r.late_minutes || 0),
-            workingMinutes: Math.round(Number(r.working_hours || 0) * 60),
+            workingMinutes: workingMins,
             updatedAt: r.updatedAt || new Date().toISOString(),
           };
         });
@@ -232,14 +244,14 @@ class AttendanceService {
     if (updated) this.writeArray(ALERTS_STORAGE_KEY, Array.from(alertedKeys));
   }
 
-  public recordLogin(employeeKey: string, date = localDateString(new Date()), loginTime = new Date().toTimeString().slice(0, 5)): AttendanceRecord | null {
+  public recordLogin(employeeKey: string, date = localDateString(new Date()), loginTime = formatTime12Hour(new Date().toISOString())): AttendanceRecord | null {
     const employee = employeeService.getEmployeeById(employeeKey);
     if (!employee || employee.status !== 'Active') return null;
 
-    return this.saveRecord(employee, date, loginTime, null);
+    return this.saveRecord(employee, date, formatTime12Hour(loginTime, loginTime), null);
   }
 
-  public recordLogout(employeeKey: string, date = localDateString(new Date()), logoutTime = new Date().toTimeString().slice(0, 5)): AttendanceRecord | null {
+  public recordLogout(employeeKey: string, date = localDateString(new Date()), logoutTime = formatTime12Hour(new Date().toISOString())): AttendanceRecord | null {
     const employee = employeeService.getEmployeeById(employeeKey);
     if (!employee || employee.status !== 'Active') return null;
 
@@ -247,7 +259,7 @@ class AttendanceService {
       (entry) => entry.employeeKey === employeeKey && entry.date === date
     );
     if (!existing?.loginTime) return null;
-    return this.saveRecord(employee, date, existing.loginTime, logoutTime);
+    return this.saveRecord(employee, date, existing.loginTime, formatTime12Hour(logoutTime, logoutTime));
   }
 
   private saveRecord(

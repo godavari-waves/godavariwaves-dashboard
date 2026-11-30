@@ -28,9 +28,10 @@ const statusBadgeStyles: Record<ProfileRequestStatus, string> = {
 
 const formatDateTime = (value: string | null | undefined): string => {
   if (!value) return '—';
-  return new Intl.DateTimeFormat('en', {
+  return new Intl.DateTimeFormat('en-US', {
     dateStyle: 'medium',
     timeStyle: 'short',
+    hour12: true,
   }).format(new Date(value));
 };
 

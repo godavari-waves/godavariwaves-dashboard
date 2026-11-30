@@ -19,9 +19,34 @@ import {
 } from 'recharts';
 import { Users, TrendingUp, Briefcase, Award, Layers } from 'lucide-react';
 import { DEPARTMENT_ANALYTICS_DATA } from '../constants/department.constants';
+import { DepartmentItem } from '../types/department.types';
 
-export const DepartmentAnalytics: React.FC = () => {
-  const { distribution, monthlyGrowth, projectBreakdown } = DEPARTMENT_ANALYTICS_DATA;
+interface DepartmentAnalyticsProps {
+  departments: DepartmentItem[];
+}
+
+export const DepartmentAnalytics: React.FC<DepartmentAnalyticsProps> = ({ departments }) => {
+  const { monthlyGrowth, projectBreakdown } = DEPARTMENT_ANALYTICS_DATA;
+
+  const totalStaff = departments.reduce((sum, d) => sum + d.totalEmployees, 0);
+  const totalActive = departments.reduce(
+    (sum, d) => sum + (d.activeEmployees ?? d.totalEmployees),
+    0
+  );
+
+  const distribution = departments.map((dept) => {
+    const active = dept.activeEmployees ?? dept.totalEmployees;
+    const percentage =
+      totalStaff > 0 ? Number(((dept.totalEmployees / totalStaff) * 100).toFixed(1)) : 0;
+    return {
+      name: dept.name,
+      employees: dept.totalEmployees,
+      activeEmployees: active,
+      status: dept.status,
+      percentage,
+      color: dept.accentColor || '#2563EB',
+    };
+  });
 
   return (
     <div className="space-y-6 mb-8">
@@ -37,12 +62,12 @@ export const DepartmentAnalytics: React.FC = () => {
                 Workforce Distribution by Department
               </h3>
               <p className="text-xs text-[#6B7280]">
-                Proportional headcount allocation across 125 total enterprise staff.
+                Proportional headcount allocation across {totalStaff} total enterprise staff.
               </p>
             </div>
           </div>
           <span className="text-xs font-bold text-slate-700 bg-slate-100 px-3 py-1 rounded-xl self-start sm:self-auto">
-            125 Employees Active
+            {totalActive} Employees Active
           </span>
         </div>
 
@@ -78,7 +103,9 @@ export const DepartmentAnalytics: React.FC = () => {
               <div className="flex items-baseline justify-between">
                 <span className="text-2xl font-extrabold text-[#111827]">
                   {item.employees}{' '}
-                  <span className="text-xs font-medium text-[#6B7280]">Staff</span>
+                  <span className="text-xs font-medium text-[#6B7280]">
+                    Staff ({item.activeEmployees} Active)
+                  </span>
                 </span>
                 <span
                   className="text-xs font-bold"

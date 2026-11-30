@@ -10,6 +10,7 @@ import designationService from '../services/designation.service';
 import { Employee, DepartmentType, RoleType, EmploymentType, GenderType, EmployeeStatusType } from '../types/employee.types';
 import {
   validateCompanyEmail,
+  validatePersonalEmail,
   validatePhoneNumber,
   validateRequiredText,
 } from '../utils/employeeValidation';
@@ -65,7 +66,7 @@ export const EditEmployeeDrawer: React.FC<EditEmployeeDrawerProps> = ({
           : 'Software Development') as DepartmentType
       );
       setDesignation(employee.designation || '');
-      setReportingManagerId(employee.reportingManagerId || '');
+      setReportingManagerId(employee.reportingManagerId ? 'Admin' : '');
       setEmploymentType(employee.employmentType || 'Full-time');
       setRole(employee.role || 'Employee');
       setStatus(employee.status || 'Active');
@@ -74,6 +75,7 @@ export const EditEmployeeDrawer: React.FC<EditEmployeeDrawerProps> = ({
         firstName: true,
         lastName: true,
         mobileNumber: true,
+        personalEmail: true,
         companyEmail: true,
       });
       setIsSubmitting(false);
@@ -104,6 +106,7 @@ export const EditEmployeeDrawer: React.FC<EditEmployeeDrawerProps> = ({
   const firstNameError = validateRequiredText(firstName, 'First Name');
   const lastNameError = validateRequiredText(lastName, 'Last Name');
   const mobileNumberError = validatePhoneNumber(mobileNumber, existingEmployees, employee?.id);
+  const personalEmailError = validatePersonalEmail(personalEmail, existingEmployees, employee?.id);
   const companyEmailError = validateCompanyEmail(companyEmail, existingEmployees, employee?.id);
   const departmentError = !department ? 'Department is required.' : null;
   const designationError = !designation ? 'Designation is required.' : null;
@@ -112,6 +115,7 @@ export const EditEmployeeDrawer: React.FC<EditEmployeeDrawerProps> = ({
     !firstNameError &&
     !lastNameError &&
     !mobileNumberError &&
+    !personalEmailError &&
     !companyEmailError &&
     !departmentError &&
     !designationError;
@@ -130,11 +134,11 @@ export const EditEmployeeDrawer: React.FC<EditEmployeeDrawerProps> = ({
       firstName: true,
       lastName: true,
       mobileNumber: true,
+      personalEmail: true,
       companyEmail: true,
     });
     if (!isFormValid || isSubmitting) return;
 
-    const reportingManager = existingEmployees.find((e) => e.id === reportingManagerId);
     setIsSubmitting(true);
 
     try {
@@ -143,15 +147,13 @@ export const EditEmployeeDrawer: React.FC<EditEmployeeDrawerProps> = ({
         lastName: lastName.trim(),
         gender,
         mobileNumber: mobileNumber.trim(),
-        personalEmail: personalEmail.trim(),
+        personalEmail: personalEmail.trim().toLowerCase(),
         address: address.trim(),
         companyEmail: companyEmail.trim().toLowerCase(),
         department,
         designation,
-        reportingManagerId: reportingManagerId || undefined,
-        reportingManagerName: reportingManager
-          ? `${reportingManager.firstName} ${reportingManager.lastName}`
-          : undefined,
+        reportingManagerId: reportingManagerId === 'Admin' ? 'Admin' : undefined,
+        reportingManagerName: reportingManagerId === 'Admin' ? 'Admin' : undefined,
         employmentType,
         role,
         status,
@@ -299,13 +301,32 @@ export const EditEmployeeDrawer: React.FC<EditEmployeeDrawerProps> = ({
               </div>
 
               <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Personal Email</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Personal Email <span className="text-rose-500">*</span>
+                </label>
                 <input
                   type="email"
+                  required
+                  placeholder="employee.personal@gmail.com"
                   value={personalEmail}
-                  onChange={(e) => setPersonalEmail(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  onChange={(e) => {
+                    setPersonalEmail(e.target.value);
+                    markTouched('personalEmail');
+                  }}
+                  onBlur={() => markTouched('personalEmail')}
+                  className={`w-full px-3 py-2 border rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 ${getFieldBorderClass(
+                    'personalEmail',
+                    personalEmailError
+                  )}`}
                 />
+                {touched.personalEmail && personalEmailError && (
+                  <p className="mt-1 text-xs text-rose-600">{personalEmailError}</p>
+                )}
+                {touched.personalEmail && !personalEmailError && (
+                  <p className="mt-1 text-[11px] text-emerald-600 flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Valid Gmail address
+                  </p>
+                )}
               </div>
 
               <div className="sm:col-span-2">
@@ -393,14 +414,8 @@ export const EditEmployeeDrawer: React.FC<EditEmployeeDrawerProps> = ({
                   onChange={(e) => setReportingManagerId(e.target.value)}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 >
-                  <option value="">None / Direct to Leadership</option>
-                  {existingEmployees
-                    .filter((e) => e.id !== employee.id)
-                    .map((mgr) => (
-                      <option key={mgr.id} value={mgr.id}>
-                        {mgr.firstName} {mgr.lastName} ({mgr.designation})
-                      </option>
-                    ))}
+                  <option value="">None</option>
+                  <option value="Admin">Admin</option>
                 </select>
               </div>
 

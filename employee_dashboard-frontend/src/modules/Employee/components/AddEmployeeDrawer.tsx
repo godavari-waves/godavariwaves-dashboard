@@ -28,6 +28,7 @@ import {
 } from '../utils/employee.utils';
 import {
   validateCompanyEmail,
+  validatePersonalEmail,
   validatePhoneNumber,
   validatePassword,
   validateConfirmPassword,
@@ -198,6 +199,7 @@ export const AddEmployeeDrawer: React.FC<AddEmployeeDrawerProps> = ({
   const firstNameError = validateRequiredText(firstName, 'First Name');
   const lastNameError = validateRequiredText(lastName, 'Last Name');
   const mobileNumberError = validatePhoneNumber(mobileNumber, existingEmployees);
+  const personalEmailError = validatePersonalEmail(personalEmail, existingEmployees);
   const employeeIdError = validateEmployeeId(employeeId, existingEmployees);
   const departmentError = !department ? 'Department is required.' : null;
   const designationError = !designation ? 'Designation is required.' : null;
@@ -209,6 +211,7 @@ export const AddEmployeeDrawer: React.FC<AddEmployeeDrawerProps> = ({
     !firstNameError &&
     !lastNameError &&
     !mobileNumberError &&
+    !personalEmailError &&
     !employeeIdError &&
     !departmentError &&
     !designationError &&
@@ -237,6 +240,7 @@ export const AddEmployeeDrawer: React.FC<AddEmployeeDrawerProps> = ({
       firstName: true,
       lastName: true,
       mobileNumber: true,
+      personalEmail: true,
       employeeId: true,
       department: true,
       designation: true,
@@ -249,7 +253,6 @@ export const AddEmployeeDrawer: React.FC<AddEmployeeDrawerProps> = ({
       return;
     }
 
-    const reportingManager = existingEmployees.find((e) => e.id === reportingManagerId);
     setIsSubmitting(true);
 
     try {
@@ -260,15 +263,13 @@ export const AddEmployeeDrawer: React.FC<AddEmployeeDrawerProps> = ({
         gender,
         dateOfBirth,
         mobileNumber: mobileNumber.trim(),
-        personalEmail: personalEmail.trim(),
+        personalEmail: personalEmail.trim().toLowerCase(),
         address: address.trim(),
         photoUrl: photoUrl || undefined,
         department,
         designation,
-        reportingManagerId: reportingManagerId || undefined,
-        reportingManagerName: reportingManager
-          ? `${reportingManager.firstName} ${reportingManager.lastName}`
-          : undefined,
+        reportingManagerId: reportingManagerId === 'Admin' ? 'Admin' : undefined,
+        reportingManagerName: reportingManagerId === 'Admin' ? 'Admin' : undefined,
         employmentType,
         joiningDate,
         companyEmail: companyEmail.trim().toLowerCase(),
@@ -475,14 +476,32 @@ export const AddEmployeeDrawer: React.FC<AddEmployeeDrawerProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Personal Email</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Personal Email <span className="text-rose-500">*</span>
+                </label>
                 <input
                   type="email"
-                  placeholder="personal@gmail.com"
+                  required
+                  placeholder="employee.personal@gmail.com"
                   value={personalEmail}
-                  onChange={(e) => setPersonalEmail(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  onChange={(e) => {
+                    setPersonalEmail(e.target.value);
+                    markTouched('personalEmail');
+                  }}
+                  onBlur={() => markTouched('personalEmail')}
+                  className={`w-full px-3 py-2 border rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 ${getFieldBorderClass(
+                    'personalEmail',
+                    personalEmailError
+                  )}`}
                 />
+                {shouldShowError('personalEmail', personalEmailError) && (
+                  <p className="mt-1 text-xs text-rose-600">{personalEmailError}</p>
+                )}
+                {shouldShowValid('personalEmail', personalEmailError) && (
+                  <p className="mt-1 text-[11px] text-emerald-600 flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Valid Gmail address
+                  </p>
+                )}
               </div>
             </div>
 
@@ -573,12 +592,8 @@ export const AddEmployeeDrawer: React.FC<AddEmployeeDrawerProps> = ({
                   onChange={(e) => setReportingManagerId(e.target.value)}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 >
-                  <option value="">None / Direct to Leadership</option>
-                  {existingEmployees.map((mgr) => (
-                    <option key={mgr.id} value={mgr.id}>
-                      {mgr.firstName} {mgr.lastName} ({mgr.designation})
-                    </option>
-                  ))}
+                  <option value="">None</option>
+                  <option value="Admin">Admin</option>
                 </select>
               </div>
 

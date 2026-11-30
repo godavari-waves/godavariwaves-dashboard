@@ -28,6 +28,7 @@ import {
   TeamLeadMember,
 } from '../types/department.types';
 import { departmentService } from '../services/department.service';
+import employeeService from '../../Employee/services/employee.service';
 import DepartmentSummaryCards, { DepartmentCardFilterType } from '../components/DepartmentSummaryCards';
 import DepartmentBreadcrumbTrail from '../components/DepartmentBreadcrumbTrail';
 import DepartmentActiveFilterChips from '../components/DepartmentActiveFilterChips';
@@ -140,7 +141,21 @@ export const DepartmentsPage: React.FC = () => {
   };
 
   useEffect(() => {
+    let mounted = true;
+    const syncAndLoad = async () => {
+      await Promise.all([
+        employeeService.syncFromBackend().catch(() => {}),
+        departmentService.syncFromBackend().catch(() => {}),
+      ]);
+      if (mounted) loadData();
+    };
     loadData();
+    void syncAndLoad();
+    window.addEventListener('gw:hrms-sync', syncAndLoad);
+    return () => {
+      mounted = false;
+      window.removeEventListener('gw:hrms-sync', syncAndLoad);
+    };
   }, []);
 
   // Filtered & Sorted Departments
@@ -189,7 +204,7 @@ export const DepartmentsPage: React.FC = () => {
       showToast('Employee Distribution', 'Departments ordered by total workforce headcount.', 'info');
     } else if (card === 'total-team-leads') {
       setFilters((prev) => ({ ...prev, teamLead: 'All' }));
-      showToast('Team Leads Active', 'Showing divisions with active Team Leads assigned (6 Leads Total).', 'info');
+      showToast('Team Leads Active', `Showing divisions with active Team Leads assigned (${metrics.totalTeamLeads} Leads Total).`, 'info');
     } else if (card === 'depts-without-leads') {
       showToast('Divisions Without Leads', 'Filtering for departments needing leadership assignment.', 'info');
     } else if (card === 'active-projects') {
@@ -440,7 +455,7 @@ export const DepartmentsPage: React.FC = () => {
             onViewTeamLeads={handleViewTeamLeads}
             onManageTeamLeads={handleManageTeamLeads}
           />
-          <DepartmentAnalytics />
+          <DepartmentAnalytics departments={departments} />
         </>
       ) : activeTab === 'table' ? (
         <DepartmentTable
@@ -450,7 +465,7 @@ export const DepartmentsPage: React.FC = () => {
           onManageEmployees={handleViewTeam}
         />
       ) : (
-        <DepartmentAnalytics />
+        <DepartmentAnalytics departments={departments} />
       )}
 
       {/* Recent Activities Section */}

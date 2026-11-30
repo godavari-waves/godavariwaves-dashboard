@@ -47,7 +47,7 @@ function LoginPage() {
           </p>
         </div>
 
-        <LoginForm />
+        <LoginForm portal="admin" />
 
         <div className="mt-6 border-t border-slate-100 pt-4 text-center">
           <p className="text-xs text-slate-500">

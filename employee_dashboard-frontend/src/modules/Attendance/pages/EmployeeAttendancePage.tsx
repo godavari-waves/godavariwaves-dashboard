@@ -8,10 +8,17 @@ import {
 import { apiClient, extractApiError } from '../../../api/apiClient';
 import { useToast } from '../../../providers/ToastProvider';
 import {
+  formatLateDuration,
+  formatTime12Hour,
+  formatWorkingDuration,
+  formatWorkingTimer,
+} from '../../../helpers/attendance.helper';
+import {
   PageTransition,
   Card,
   Button,
   StatusBadge,
+  Modal,
   LoadingSpinner,
   EmptyState,
 } from '../../../components/common/UI';
@@ -21,7 +28,6 @@ export const EmployeeAttendancePage: React.FC = () => {
   const { showToast } = useToast();
   const [todayRecord, setTodayRecord] = useState<AttendanceRecord | null>(null);
   const [history, setHistory] = useState<AttendanceRecord[]>([]);
-  const [monthlyRecords, setMonthlyRecords] = useState<AttendanceRecord[]>([]);
   const [monthlySummary, setMonthlySummary] = useState({
     present: 0,
     late: 0,
@@ -33,11 +39,18 @@ export const EmployeeAttendancePage: React.FC = () => {
   });
 
   const now = new Date();
-  const [year, setYear] = useState(now.getFullYear());
-  const [month, setMonth] = useState(now.getMonth() + 1);
+  const [year] = useState(now.getFullYear());
+  const [month] = useState(now.getMonth() + 1);
   const [statusFilter, setStatusFilter] = useState('All');
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Mandatory Daily Work Update modal for Clock Out
+  const [clockOutModalOpen, setClockOutModalOpen] = useState(false);
+  const [workCompleted, setWorkCompleted] = useState('');
+  const [progressPct, setProgressPct] = useState(100);
+  const [submittingClockOut, setSubmittingClockOut] = useState(false);
 
   const fetchAll = useCallback(async () => {
     try {
@@ -49,7 +62,6 @@ export const EmployeeAttendancePage: React.FC = () => {
         ),
       ]);
       setTodayRecord(todayRes.data.data);
-      setMonthlyRecords(monthlyRes.data.data.records || []);
       setMonthlySummary(monthlyRes.data.data.summary || {});
       setHistory(histRes.data.data.records || []);
     } catch (err) {
@@ -61,7 +73,19 @@ export const EmployeeAttendancePage: React.FC = () => {
 
   useEffect(() => {
     fetchAll();
+    const onSync = () => {
+      void fetchAll();
+    };
+    window.addEventListener('gw:hrms-sync', onSync);
+    return () => window.removeEventListener('gw:hrms-sync', onSync);
   }, [fetchAll]);
+
+  useEffect(() => {
+    if (!todayRecord?.clock_in || todayRecord?.clock_out) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [todayRecord?.clock_in, todayRecord?.clock_out]);
 
   const handleClockIn = async () => {
     setActionLoading(true);
@@ -83,9 +107,42 @@ export const EmployeeAttendancePage: React.FC = () => {
       showToast('Clocked out successfully.', 'success');
       await fetchAll();
     } catch (err) {
-      showToast(extractApiError(err), 'error');
+      const msg = extractApiError(err);
+      if (msg.toLowerCase().includes('work update') || msg.toLowerCase().includes('mandatory')) {
+        setClockOutModalOpen(true);
+      } else {
+        showToast(msg, 'error');
+      }
     } finally {
       setActionLoading(false);
+    }
+  };
+
+  const handleSubmitWorkUpdateAndClockOut = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!workCompleted.trim()) {
+      showToast('Work Completed Today is required before clocking out.', 'error');
+      return;
+    }
+    setSubmittingClockOut(true);
+    try {
+      const todayStr = new Date().toISOString().split('T')[0];
+      await apiClient.post('/work-updates', {
+        work_date: todayStr,
+        work_description: workCompleted.trim(),
+        progress: progressPct,
+        hours_spent: Number(todayRecord?.working_hours || 8),
+      });
+      await apiClient.post('/attendance/clock-out');
+      showToast('Daily work update submitted and clocked out successfully.', 'success');
+      setClockOutModalOpen(false);
+      setWorkCompleted('');
+      setProgressPct(100);
+      await fetchAll();
+    } catch (err) {
+      showToast(extractApiError(err, 'Failed to submit work update and clock out.'), 'error');
+    } finally {
+      setSubmittingClockOut(false);
     }
   };
 
@@ -104,10 +161,14 @@ export const EmployeeAttendancePage: React.FC = () => {
     }
   };
 
-  const formatTime = (iso?: string | null) =>
-    iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '--:--';
+  const formatTime = (iso?: string | null) => formatTime12Hour(iso, '--:--');
 
   if (loading) return <LoadingSpinner label="Loading attendance records..." />;
+
+  const workingDisplay =
+    todayRecord?.clock_in && !todayRecord?.clock_out
+      ? formatWorkingTimer(todayRecord.clock_in, nowMs)
+      : `${Number(todayRecord?.working_hours || 0).toFixed(2)}h`;
 
   return (
     <PageTransition className="space-y-6">
@@ -131,7 +192,7 @@ export const EmployeeAttendancePage: React.FC = () => {
             <div className="p-4 rounded-[14px] bg-[#F8FAFC] border border-[#F1F5F9]">
               <p className="text-[12px] text-[#6B7280] font-medium">Status</p>
               <div className="mt-1.5">
-                <StatusBadge status={todayRecord?.status || 'Not Clocked In'} />
+                <StatusBadge status={todayRecord?.status || 'Not Checked In'} />
               </div>
             </div>
             <div className="p-4 rounded-[14px] bg-[#F8FAFC] border border-[#F1F5F9]">
@@ -147,11 +208,13 @@ export const EmployeeAttendancePage: React.FC = () => {
               </p>
             </div>
             <div className="p-4 rounded-[14px] bg-[#F8FAFC] border border-[#F1F5F9]">
-              <p className="text-[12px] text-[#6B7280] font-medium">Working Hours / Late</p>
+              <p className="text-[12px] text-[#6B7280] font-medium">Working Hours / Late Duration</p>
               <p className="text-[18px] font-bold text-[#2563EB] mt-1">
-                {Number(todayRecord?.working_hours || 0).toFixed(2)}h
-                <span className="text-[12px] font-medium text-[#6B7280] ml-2">
-                  ({todayRecord?.late_minutes || 0}m late)
+                {workingDisplay}
+                <span className="block text-[12px] font-medium text-[#6B7280] mt-0.5">
+                  {todayRecord?.late_minutes
+                    ? `${formatLateDuration(todayRecord.late_minutes)} late`
+                    : 'On time'}
                 </span>
               </p>
             </div>
@@ -229,7 +292,7 @@ export const EmployeeAttendancePage: React.FC = () => {
                   <th className="gw-table-th px-6 py-3.5">Login Time</th>
                   <th className="gw-table-th px-6 py-3.5">Logout Time</th>
                   <th className="gw-table-th px-6 py-3.5">Working Hours</th>
-                  <th className="gw-table-th px-6 py-3.5">Late (Min)</th>
+                  <th className="gw-table-th px-6 py-3.5">Late Duration</th>
                   <th className="gw-table-th px-6 py-3.5">Status</th>
                 </tr>
               </thead>
@@ -240,9 +303,13 @@ export const EmployeeAttendancePage: React.FC = () => {
                     <td className="px-6 py-4 text-[#374151]">{formatTime(r.clock_in)}</td>
                     <td className="px-6 py-4 text-[#374151]">{formatTime(r.clock_out)}</td>
                     <td className="px-6 py-4 font-medium text-[#2563EB]">
-                      {Number(r.working_hours || 0).toFixed(2)} hrs
+                      {r.clock_in && !r.clock_out
+                        ? formatWorkingTimer(r.clock_in, nowMs)
+                        : formatWorkingDuration(r.working_minutes, r.working_hours, '0h 00m')}
                     </td>
-                    <td className="px-6 py-4 text-[#6B7280]">{r.late_minutes || 0} min</td>
+                    <td className="px-6 py-4 text-[#6B7280]">
+                      {r.late_minutes ? formatLateDuration(r.late_minutes) : '0 Minutes'}
+                    </td>
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-2">
                         <StatusBadge status={r.status} />
@@ -258,6 +325,53 @@ export const EmployeeAttendancePage: React.FC = () => {
           </div>
         )}
       </Card>
+
+      <Modal
+        open={clockOutModalOpen}
+        onClose={() => setClockOutModalOpen(false)}
+        title="Submit Daily Work Update to Clock Out"
+        subtitle="Office Policy requires Work Completed Today and Progress Percentage before clocking out."
+      >
+        <form onSubmit={handleSubmitWorkUpdateAndClockOut} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Work Completed Today <span className="text-rose-500">*</span>
+            </label>
+            <textarea
+              required
+              rows={3}
+              value={workCompleted}
+              onChange={(e) => setWorkCompleted(e.target.value)}
+              placeholder="Summarize your completed tasks today..."
+              className="gw-input"
+            />
+          </div>
+          <div>
+            <div className="flex justify-between text-xs font-semibold text-slate-700 mb-1">
+              <label>
+                Progress Percentage <span className="text-rose-500">*</span>
+              </label>
+              <span className="text-blue-600">{progressPct}%</span>
+            </div>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              value={progressPct}
+              onChange={(e) => setProgressPct(Number(e.target.value))}
+              className="w-full accent-blue-600"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="secondary" onClick={() => setClockOutModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={submittingClockOut}>
+              Submit &amp; Clock Out
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </PageTransition>
   );
 };

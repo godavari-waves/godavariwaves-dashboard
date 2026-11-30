@@ -7,6 +7,7 @@ import {
   NotificationItem,
   NotificationSettings,
 } from '../types/notification.types';
+import { apiClient, getStoredToken } from '../../../api/apiClient';
 
 const STORAGE_KEY = 'ems_notifications_clean_v3';
 const SETTINGS_KEY = 'ems_notifications_settings_v1';
@@ -189,6 +190,48 @@ class NotificationService {
 
   public getSettings(): NotificationSettings {
     return { ...this.settings };
+  }
+
+  public async syncFromBackend(): Promise<void> {
+    if (!getStoredToken()) return;
+    try {
+      const res = await apiClient.get('/notifications?limit=25');
+      const rows = res.data?.data?.notifications;
+      if (!Array.isArray(rows)) return;
+      const mapped: NotificationItem[] = rows.map((r: any) => {
+        const cat = String(r.category || 'system').toLowerCase();
+        const category: NotificationItem['category'] =
+          cat.includes('leave')
+            ? 'leave'
+            : cat.includes('attendance')
+              ? 'attendance'
+              : cat.includes('task') || cat.includes('workupdate')
+                ? 'task'
+                : cat.includes('department')
+                  ? 'department'
+                  : cat.includes('role')
+                    ? 'role'
+                    : cat.includes('announcement')
+                      ? 'announcement'
+                      : 'employee';
+        return {
+          id: `srv-${r.id}`,
+          title: String(r.title || 'Notification'),
+          description: String(r.message || ''),
+          category,
+          priority: 'medium',
+          timestamp: String(r.createdAt || new Date().toISOString()),
+          isRead: Boolean(r.is_read),
+          actionUrl: r.link_url || undefined,
+        };
+      });
+      const localOnly = this.notifications.filter((n) => !String(n.id).startsWith('srv-'));
+      this.notifications = [...mapped, ...localOnly].slice(0, 50);
+      this.saveToStorage();
+      this.notifyListeners();
+    } catch {
+      // Keep existing local notifications on offline fallback
+    }
   }
 
   public updateSettings(updates: Partial<NotificationSettings>): void {

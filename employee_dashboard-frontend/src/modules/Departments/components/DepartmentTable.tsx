@@ -19,6 +19,7 @@ import {
   Layers,
 } from 'lucide-react';
 import { DepartmentItem } from '../types/department.types';
+import { getDepartmentStatusStyle } from '../constants/department.constants';
 
 interface DepartmentTableProps {
   departments: DepartmentItem[];
@@ -143,6 +144,8 @@ export const DepartmentTable: React.FC<DepartmentTableProps> = ({
           <tbody className="divide-y divide-[#E5E7EB]">
             {paginated.map((dept) => {
               const IconComp = ICON_MAP[dept.iconName] || Building2;
+              const statusStyle = getDepartmentStatusStyle(dept.status);
+              const activeCount = dept.activeEmployees ?? dept.totalEmployees;
 
               return (
                 <tr key={dept.id} className="hover:bg-slate-50/70 transition-colors">
@@ -185,9 +188,14 @@ export const DepartmentTable: React.FC<DepartmentTableProps> = ({
 
                   {/* Total Employees */}
                   <td className="py-4 px-4 text-center">
-                    <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-blue-50 text-[#1E3A8A] border border-blue-100">
-                      {dept.totalEmployees} Members
-                    </span>
+                    <div className="inline-flex flex-col items-center gap-0.5">
+                      <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-blue-50 text-[#1E3A8A] border border-blue-100">
+                        {dept.totalEmployees} Members
+                      </span>
+                      <span className={`text-[10px] font-semibold ${activeCount > 0 ? 'text-emerald-600' : 'text-slate-400'}`}>
+                        {activeCount} Active
+                      </span>
+                    </div>
                   </td>
 
                   {/* Active Projects / Campaigns */}
@@ -204,8 +212,8 @@ export const DepartmentTable: React.FC<DepartmentTableProps> = ({
 
                   {/* Status */}
                   <td className="py-4 px-4 text-center">
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${statusStyle.badge}`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${statusStyle.dot}`} />
                       {dept.status}
                     </span>
                   </td>

@@ -4,6 +4,7 @@ import { getIO } from '../config/socket.config';
 import { ADMIN_ROLES } from '../constants/roles.constants';
 import { NotificationAttributes } from '../models/Notification.model';
 import { AppError } from '../utils/appError.util';
+import emitHrmsSync from '../utils/syncEmitter.util';
 
 export interface CreateNotificationInput {
   userId: number;
@@ -32,6 +33,7 @@ export class NotificationService {
     if (io) {
       io.to(`user_${input.userId}`).emit('notification:new', notification.toJSON());
     }
+    emitHrmsSync('notification', 'CREATED', { userId: input.userId, category: input.category });
     return notification;
   }
 

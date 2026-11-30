@@ -2,6 +2,7 @@ import React from 'react';
 import { Eye, History, Pencil } from 'lucide-react';
 import { ATTENDANCE_STATUS_STYLES } from '../constants/attendance.constants';
 import { AttendanceRow } from '../types/attendance.types';
+import { formatLateDuration, formatTime12Hour } from '../../../helpers/attendance.helper';
 
 interface AttendanceTableProps {
   rows: AttendanceRow[];
@@ -99,7 +100,7 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({
             <th className="px-4 py-3">Login</th>
             <th className="px-4 py-3">Logout</th>
             <th className="px-4 py-3">Working Hours</th>
-            <th className="px-4 py-3">Late Minutes</th>
+            <th className="px-4 py-3">Late Duration</th>
             <th className="px-4 py-3">Status</th>
             <th className="px-4 py-3 text-right">Actions</th>
           </tr>
@@ -122,8 +123,8 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({
                 <p className="font-medium text-slate-800">{row.employee.department}</p>
                 <p className="text-[11px] text-slate-500">{row.employee.designation}</p>
               </td>
-              <td className="px-4 py-3 font-medium text-slate-700">{row.loginTime ?? '—'}</td>
-              <td className="px-4 py-3 font-medium text-slate-700">{row.logoutTime ?? '—'}</td>
+              <td className="px-4 py-3 font-medium text-slate-700">{formatTime12Hour(row.loginTime, '—')}</td>
+              <td className="px-4 py-3 font-medium text-slate-700">{formatTime12Hour(row.logoutTime, '—')}</td>
               <td className="px-4 py-3 font-medium text-slate-700">
                 {row.workingMinutes > 0
                   ? `${Math.floor(row.workingMinutes / 60)}h ${String(row.workingMinutes % 60).padStart(2, '0')}m`
@@ -131,7 +132,7 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({
               </td>
               <td className="px-4 py-3">
                 {row.lateMinutes > 0 ? (
-                  <span className="font-semibold text-orange-700">{row.lateMinutes} min</span>
+                  <span className="font-semibold text-orange-700">{formatLateDuration(row.lateMinutes)}</span>
                 ) : (
                   <span className="text-slate-400">—</span>
                 )}
@@ -176,10 +177,10 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({
             <StatusBadge status={row.status} />
           </div>
           <div className="mt-4 grid grid-cols-2 gap-3 text-xs">
-            <div><span className="text-slate-500">Login</span><p className="mt-0.5 font-semibold">{row.loginTime ?? '—'}</p></div>
-            <div><span className="text-slate-500">Logout</span><p className="mt-0.5 font-semibold">{row.logoutTime ?? '—'}</p></div>
+            <div><span className="text-slate-500">Login</span><p className="mt-0.5 font-semibold">{formatTime12Hour(row.loginTime, '—')}</p></div>
+            <div><span className="text-slate-500">Logout</span><p className="mt-0.5 font-semibold">{formatTime12Hour(row.logoutTime, '—')}</p></div>
             <div><span className="text-slate-500">Working</span><p className="mt-0.5 font-semibold">{row.workingMinutes > 0 ? `${Math.floor(row.workingMinutes / 60)}h ${row.workingMinutes % 60}m` : '—'}</p></div>
-            <div><span className="text-slate-500">Late</span><p className="mt-0.5 font-semibold">{row.lateMinutes > 0 ? `${row.lateMinutes} min` : '—'}</p></div>
+            <div><span className="text-slate-500">Late Duration</span><p className="mt-0.5 font-semibold">{row.lateMinutes > 0 ? formatLateDuration(row.lateMinutes) : '—'}</p></div>
           </div>
           <div className="mt-3 flex justify-end border-t border-slate-100 pt-2">
             <AttendanceActions

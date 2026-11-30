@@ -188,7 +188,7 @@ export function exportEmployeesToPdf(employees: Employee[], title = 'Employee Di
       <body>
         <div class="header">
           <h1>${title}</h1>
-          <div class="meta">Generated on: ${new Date().toLocaleString()} | Total Records: ${employees.length}</div>
+          <div class="meta">Generated on: ${new Date().toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', hour12: true })} | Total Records: ${employees.length}</div>
         </div>
         <table>
           <thead>

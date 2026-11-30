@@ -1,31 +1,43 @@
 import cron from 'node-cron';
 import { Op } from 'sequelize';
-import { Attendance, Employee, LeaveRequest, Holiday } from '../models';
-import { getTodayDateString } from '../utils/dateUtils.util';
+import { Attendance, Employee, EmployeeHistory, LeaveRequest, Holiday, Setting } from '../models';
+import { getTodayDateString, isWeekend } from '../utils/dateUtils.util';
 import { logger } from '../utils/logger.util';
+import notificationService from '../services/notification.service';
+import auditLogService from '../services/auditLog.service';
+import emitHrmsSync from '../utils/syncEmitter.util';
+
+const getWeekendDays = async (): Promise<number[]> => {
+  try {
+    const setting = await Setting.findOne({ where: { key: 'weekend_days' } });
+    if (setting?.value) {
+      const parsed = JSON.parse(setting.value);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // Fallback to Sat/Sun
+  }
+  return [0, 6];
+};
 
 /**
- * Marks active employees as Absent if they have not logged in by 11:00 AM on a working day,
+ * Marks active employees as Absent if they have not clocked in by 11:00 AM on a working day,
  * unless they have an approved leave, company holiday, weekend, or admin-approved correction.
  */
 export const runAutoAbsentCheck = async (): Promise<number> => {
   try {
     const today = getTodayDateString();
-    const todayDate = new Date();
-    const dayOfWeek = todayDate.getDay();
+    const weekendDays = await getWeekendDays();
 
-    // Sunday (0) is a weekend
-    if (dayOfWeek === 0) {
+    if (isWeekend(today, weekendDays)) {
       return 0;
     }
 
-    // Check if today is a Company Holiday
     const holiday = await Holiday.findOne({ where: { date: today } });
     if (holiday) {
       return 0;
     }
 
-    // Retrieve all active employees
     const activeEmployees = await Employee.findAll({
       where: {
         employment_status: 'Active',
@@ -40,12 +52,10 @@ export const runAutoAbsentCheck = async (): Promise<number> => {
         where: { employee_id: emp.id, date: today },
       });
 
-      // If already clocked in or corrected/approved by admin, skip
       if (existing && (existing.clock_in || existing.is_corrected || existing.is_approved)) {
         continue;
       }
 
-      // Check if on approved leave
       const approvedLeave = await LeaveRequest.findOne({
         where: {
           employee_id: emp.id,
@@ -72,12 +82,13 @@ export const runAutoAbsentCheck = async (): Promise<number> => {
         continue;
       }
 
-      // Mark as Absent if not already marked
+      let newlyMarkedAbsent = false;
       if (existing) {
         if (!existing.clock_in && existing.status !== 'Absent') {
           existing.status = 'Absent';
+          existing.notes = 'Auto-marked Absent (Not clocked in by 11:00 AM)';
           await existing.save();
-          markedCount++;
+          newlyMarkedAbsent = true;
         }
       } else {
         await Attendance.create({
@@ -89,13 +100,48 @@ export const runAutoAbsentCheck = async (): Promise<number> => {
           working_hours: 0,
           working_minutes: 0,
           late_minutes: 0,
-          notes: 'Auto-marked Absent (Not logged in by 11:00 AM)',
+          notes: 'Auto-marked Absent (Not clocked in by 11:00 AM)',
         });
+        newlyMarkedAbsent = true;
+      }
+
+      if (newlyMarkedAbsent) {
         markedCount++;
+        await EmployeeHistory.create({
+          employee_id: emp.id,
+          event_type: 'AutoAbsent',
+          title: 'Auto Absent Marked',
+          description: `Automatically marked Absent on ${today} (no Clock In before 11:00 AM).`,
+          new_value: 'Absent',
+        });
+
+        await Promise.all([
+          notificationService.notifyEmployee(
+            emp.id,
+            'Attendance',
+            'Auto Absent Marked',
+            `You were marked Absent for ${today} because no Clock In was recorded before 11:00 AM.`,
+            '/employee/attendance'
+          ),
+          notificationService.notifyAdmins(
+            'Attendance',
+            'Auto Absent Alert',
+            `${emp.full_name} was automatically marked Absent on ${today} (no Clock In before 11:00 AM).`,
+            '/attendance'
+          ),
+          auditLogService.log({
+            userId: null,
+            action: 'AUTO_ABSENT_MARKED',
+            entityType: 'Attendance',
+            entityId: emp.id,
+            newValues: { employeeId: emp.id, date: today, status: 'Absent' },
+          }),
+        ]);
       }
     }
 
     if (markedCount > 0) {
+      emitHrmsSync('attendance', 'AUTO_ABSENT', { date: today, markedCount });
       logger.info(`Auto-absent check completed: marked ${markedCount} employees as Absent for ${today}`);
     }
     return markedCount;
@@ -106,7 +152,6 @@ export const runAutoAbsentCheck = async (): Promise<number> => {
 };
 
 export const initAutoAbsentCron = () => {
-  // Run every 15 minutes between 11:00 AM and 6:30 PM, Monday through Saturday
   cron.schedule('*/15 11-18 * * 1-6', async () => {
     await runAutoAbsentCheck();
   });

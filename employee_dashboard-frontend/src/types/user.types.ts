@@ -85,10 +85,22 @@ export interface LeaveBalanceItem {
   employee_id: number;
   leave_type_id: number;
   year: number;
+  month?: number;
   allocated_days: number;
   used_days: number;
   pending_days: number;
-  remaining_days: number;
+  remaining_days: number | null;
+  monthly_limit?: number | null;
+  is_unlimited?: boolean;
+  requires_admin_approval?: boolean;
+  emergency_history?: Array<{
+    id: number;
+    start_date: string;
+    end_date: string;
+    total_days: number;
+    status: string;
+    reason: string;
+  }>;
   leaveType?: LeaveTypeItem;
 }
 

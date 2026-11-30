@@ -19,6 +19,25 @@ import { getDateRange, isWeekend } from '../utils/dateUtils.util';
 import { calculateTeamAvailability } from '../utils/teamAvailabilityCalculator';
 import notificationService from './notification.service';
 import auditLogService from './auditLog.service';
+import emitHrmsSync from '../utils/syncEmitter.util';
+
+export const MONTHLY_LEAVE_LIMIT_ERROR = 'You have reached your monthly leave limit.';
+
+export const getMonthlyLeavePolicy = (leaveType: { code?: string; name?: string; default_days_per_year?: number }) => {
+  const code = (leaveType.code || '').toUpperCase();
+  const name = (leaveType.name || '').toLowerCase();
+  if (code === 'CL' || name.includes('casual')) {
+    return { monthlyLimit: 1, isUnlimited: false, requiresAdminApproval: false };
+  }
+  if (code === 'SL' || name.includes('sick')) {
+    return { monthlyLimit: 2, isUnlimited: false, requiresAdminApproval: false };
+  }
+  if (code === 'EL' || name.includes('emergency')) {
+    return { monthlyLimit: null as number | null, isUnlimited: true, requiresAdminApproval: true };
+  }
+  const fallback = Math.max(1, Math.round(Number(leaveType.default_days_per_year || 12) / 12));
+  return { monthlyLimit: fallback, isUnlimited: false, requiresAdminApproval: false };
+};
 
 export class LeaveService {
   private async getWeekendDays(): Promise<number[]> {
@@ -158,28 +177,121 @@ export class LeaveService {
     return LeaveType.create(dto);
   }
 
-  public async getEmployeeBalances(employeeId: number, year = new Date().getFullYear()) {
-    const leaveTypes = await LeaveType.findAll({ where: { is_active: true } });
+  private async getMonthlyUsageByType(
+    employeeId: number,
+    year: number,
+    month: number,
+    leaveTypeId?: number
+  ): Promise<Map<number, { approved: number; pending: number }>> {
+    const mm = String(month).padStart(2, '0');
+    const lastDay = new Date(year, month, 0).getDate();
+    const monthStart = `${year}-${mm}-01`;
+    const monthEnd = `${year}-${mm}-${String(lastDay).padStart(2, '0')}`;
+    const prefix = `${year}-${mm}`;
+
+    const where: Record<string, unknown> = {
+      employee_id: employeeId,
+      status: { [Op.in]: ['Approved', 'Pending'] },
+      start_date: { [Op.lte]: monthEnd },
+      end_date: { [Op.gte]: monthStart },
+    };
+    if (leaveTypeId) where.leave_type_id = leaveTypeId;
+
+    const requests = await LeaveRequest.findAll({ where });
+    const usage = new Map<number, { approved: number; pending: number }>();
+
+    for (const req of requests) {
+      const calc = await this.calculateLeaveDays(req.start_date, req.end_date);
+      const daysInMonth = calc.workingDates.filter((d) => d.startsWith(prefix)).length;
+      if (daysInMonth <= 0) continue;
+      const cur = usage.get(req.leave_type_id) || { approved: 0, pending: 0 };
+      if (req.status === 'Approved') cur.approved += daysInMonth;
+      else if (req.status === 'Pending') cur.pending += daysInMonth;
+      usage.set(req.leave_type_id, cur);
+    }
+
+    return usage;
+  }
+
+  public async getEmployeeBalances(
+    employeeId: number,
+    year = new Date().getFullYear(),
+    month = new Date().getMonth() + 1
+  ) {
+    const leaveTypes = await LeaveType.findAll({ where: { is_active: true }, order: [['id', 'ASC']] });
+    const usageMap = await this.getMonthlyUsageByType(employeeId, year, month);
+    const emergencyHistory = await LeaveRequest.findAll({
+      where: { employee_id: employeeId },
+      include: [{ model: LeaveType, as: 'leaveType' }],
+      order: [['createdAt', 'DESC']],
+    });
+
+    const results: Array<Record<string, unknown>> = [];
+
     for (const lt of leaveTypes) {
-      await LeaveBalance.findOrCreate({
+      const policy = getMonthlyLeavePolicy(lt);
+      const usage = usageMap.get(lt.id) || { approved: 0, pending: 0 };
+      const allocated = policy.isUnlimited ? 0 : policy.monthlyLimit!;
+      const remaining = policy.isUnlimited ? 0 : Math.max(0, allocated - usage.approved);
+
+      const [balance] = await LeaveBalance.findOrCreate({
         where: { employee_id: employeeId, leave_type_id: lt.id, year },
         defaults: {
           employee_id: employeeId,
           leave_type_id: lt.id,
           year,
-          allocated_days: Number(lt.default_days_per_year),
-          used_days: 0,
-          pending_days: 0,
-          remaining_days: Number(lt.default_days_per_year),
+          allocated_days: allocated,
+          used_days: usage.approved,
+          pending_days: usage.pending,
+          remaining_days: remaining,
         },
+      });
+
+      // Keep DB row synchronized with current month's usage
+      if (
+        Number(balance.allocated_days) !== allocated ||
+        Number(balance.used_days) !== usage.approved ||
+        Number(balance.pending_days) !== usage.pending ||
+        Number(balance.remaining_days) !== remaining
+      ) {
+        balance.allocated_days = allocated;
+        balance.used_days = usage.approved;
+        balance.pending_days = usage.pending;
+        balance.remaining_days = remaining;
+        await balance.save();
+      }
+
+      const ltHistory = policy.isUnlimited
+        ? emergencyHistory
+            .filter((r) => r.leave_type_id === lt.id)
+            .map((r) => ({
+              id: r.id,
+              start_date: r.start_date,
+              end_date: r.end_date,
+              total_days: r.total_days,
+              status: r.status,
+              reason: r.reason,
+            }))
+        : undefined;
+
+      results.push({
+        ...balance.toJSON(),
+        month,
+        monthly_limit: policy.monthlyLimit,
+        is_unlimited: policy.isUnlimited,
+        requires_admin_approval: policy.requiresAdminApproval,
+        used_days: policy.isUnlimited
+          ? emergencyHistory.filter((r) => r.leave_type_id === lt.id && r.status === 'Approved').length
+          : usage.approved,
+        pending_days: usage.pending,
+        remaining_days: policy.isUnlimited ? null : remaining,
+        allocated_days: allocated,
+        emergency_history: ltHistory,
+        leaveType: lt.toJSON(),
       });
     }
 
-    return LeaveBalance.findAll({
-      where: { employee_id: employeeId, year },
-      include: [{ model: LeaveType, as: 'leaveType' }],
-      order: [['leave_type_id', 'ASC']],
-    });
+    return results;
   }
 
   public async updateEmployeeBalance(
@@ -256,18 +368,39 @@ export class LeaveService {
       );
     }
 
-    // 3. Validate leave balance (ensure balance record exists)
+    // 3. Validate monthly leave limit policy (CL: 1/month, SL: 2/month, EL: Unlimited)
+    const policy = getMonthlyLeavePolicy(leaveType);
     const year = parseInt(dto.start_date.slice(0, 4), 10) || new Date().getFullYear();
-    await this.getEmployeeBalances(employeeId, year);
+    const startMonth = parseInt(dto.start_date.slice(5, 7), 10) || new Date().getMonth() + 1;
+
+    if (!policy.isUnlimited && policy.monthlyLimit !== null) {
+      const daysByMonth = new Map<string, number>();
+      for (const wd of calc.workingDates) {
+        const ym = wd.slice(0, 7);
+        daysByMonth.set(ym, (daysByMonth.get(ym) || 0) + 1);
+      }
+
+      for (const [ym, requestedDays] of daysByMonth.entries()) {
+        const [yStr, mStr] = ym.split('-');
+        const usageMap = await this.getMonthlyUsageByType(
+          employeeId,
+          Number(yStr),
+          Number(mStr),
+          dto.leave_type_id
+        );
+        const curUsage = usageMap.get(dto.leave_type_id) || { approved: 0, pending: 0 };
+        if (curUsage.approved + curUsage.pending + requestedDays > policy.monthlyLimit) {
+          throw new AppError(MONTHLY_LEAVE_LIMIT_ERROR, 400);
+        }
+      }
+    }
+
+    await this.getEmployeeBalances(employeeId, year, startMonth);
     const balance = await LeaveBalance.findOne({
       where: { employee_id: employeeId, leave_type_id: dto.leave_type_id, year },
     });
-    const availableForRequest = Number(balance?.remaining_days || 0) - Number(balance?.pending_days || 0);
-    if (!balance || availableForRequest < calc.totalDays) {
-      throw new AppError(
-        `Insufficient ${leaveType.name} balance. Available: ${Math.max(0, availableForRequest)} day(s), Requested: ${calc.totalDays} day(s).`,
-        400
-      );
+    if (!balance) {
+      throw new AppError('Leave balance record could not be initialized.', 500);
     }
 
     // 4. Evaluate Team Leave Rules
@@ -341,6 +474,7 @@ export class LeaveService {
       newValues: { leaveType: leaveType.name, startDate: dto.start_date, endDate: dto.end_date, totalDays: calc.totalDays },
     });
 
+    emitHrmsSync('leave', 'APPLIED', { employeeId, leaveRequestId: leaveRequest.id });
     return LeaveRequest.findByPk(leaveRequest.id, {
       include: [{ model: LeaveType, as: 'leaveType' }],
     });
@@ -388,6 +522,11 @@ export class LeaveService {
       entityId: request.id,
     });
 
+    emitHrmsSync('leave', 'CANCELLED', {
+      employeeId: request.employee_id,
+      leaveRequestId: request.id,
+      status: 'Cancelled',
+    });
     return request;
   }
 
@@ -449,15 +588,40 @@ export class LeaveService {
       });
 
       const days = Number(request.total_days);
+      const policy = leaveTypeObj
+        ? getMonthlyLeavePolicy(leaveTypeObj)
+        : { monthlyLimit: null, isUnlimited: true, requiresAdminApproval: true };
 
       if (action === 'Approved') {
-        if (!balance || Number(balance.remaining_days) < days) {
-          throw new AppError('Employee no longer has sufficient leave balance to approve this request.', 400);
+        if (!policy.isUnlimited && policy.monthlyLimit !== null) {
+          const calcCheck = await this.calculateLeaveDays(request.start_date, request.end_date);
+          const daysByMonth = new Map<string, number>();
+          for (const wd of calcCheck.workingDates) {
+            const ym = wd.slice(0, 7);
+            daysByMonth.set(ym, (daysByMonth.get(ym) || 0) + 1);
+          }
+          for (const [ym, reqDays] of daysByMonth.entries()) {
+            const [yStr, mStr] = ym.split('-');
+            const usageMap = await this.getMonthlyUsageByType(
+              request.employee_id,
+              Number(yStr),
+              Number(mStr),
+              request.leave_type_id
+            );
+            const cur = usageMap.get(request.leave_type_id) || { approved: 0, pending: 0 };
+            if (cur.approved + reqDays > policy.monthlyLimit) {
+              throw new AppError(MONTHLY_LEAVE_LIMIT_ERROR, 400);
+            }
+          }
         }
-        balance.used_days = Number((Number(balance.used_days) + days).toFixed(1));
-        balance.pending_days = Math.max(0, Number((Number(balance.pending_days) - days).toFixed(1)));
-        balance.remaining_days = Math.max(0, Number((Number(balance.allocated_days) - Number(balance.used_days)).toFixed(1)));
-        await balance.save({ transaction: t });
+        if (balance) {
+          balance.used_days = Number((Number(balance.used_days) + days).toFixed(1));
+          balance.pending_days = Math.max(0, Number((Number(balance.pending_days) - days).toFixed(1)));
+          if (!policy.isUnlimited && policy.monthlyLimit !== null) {
+            balance.remaining_days = Math.max(0, Number((policy.monthlyLimit - Number(balance.used_days)).toFixed(1)));
+          }
+          await balance.save({ transaction: t });
+        }
 
         // Mark approved leave dates in Attendance
         const calc = await this.calculateLeaveDays(request.start_date, request.end_date);
@@ -511,6 +675,16 @@ export class LeaveService {
             { where: { leave_request_id: request.id }, transaction: t }
           );
         }
+        await EmployeeHistory.create(
+          {
+            employee_id: request.employee_id,
+            event_type: 'LeaveRejected',
+            title: `${leaveTypeObj?.name || 'Leave'} Rejected`,
+            description: `${days} day(s) from ${request.start_date} to ${request.end_date}. Reason: ${rejectionReason}`,
+            performed_by: adminUserId,
+          },
+          { transaction: t }
+        );
       }
 
       request.status = action;
@@ -538,6 +712,11 @@ export class LeaveService {
       newValues: { status: action, rejectionReason },
     });
 
+    emitHrmsSync('leave', `REVIEWED_${action.toUpperCase()}`, {
+      employeeId: request.employee_id,
+      leaveRequestId: request.id,
+      status: action,
+    });
     return request;
   }
 }

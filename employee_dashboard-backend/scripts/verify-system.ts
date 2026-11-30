@@ -123,7 +123,7 @@ const run = async () => {
   const lateIn = new Date('2026-11-24T10:15:00');
   const shiftOut = new Date('2026-11-24T18:30:00');
   assert('Grace period (09:40 <= 09:45) yields 0 late minutes', calculateLateMinutes(onTimeIn) === 0);
-  assert('Late arrival (10:15) calculates 45 late minutes', calculateLateMinutes(lateIn) === 45);
+  assert('Late arrival (10:15) calculates 30 late minutes after 09:45 grace threshold', calculateLateMinutes(lateIn) === 30);
   const dur = calculateWorkingDuration(onTimeIn, shiftOut);
   assert('Working hours calculated accurately', dur.workingHours > 8.5, `${dur.workingHours} hrs`);
   assert('Half-day threshold detected (<4 hrs)', determineAttendanceStatus(0, 3.0) === 'Half Day');
@@ -210,12 +210,14 @@ const run = async () => {
       assert('E2E: Roles & Permissions API returns roles', rolesRes.status === 200 && rolesRes.json.data.length >= 2);
 
       const uniqueEmail = `e2e.emp.${Date.now()}@gmail.com`;
+      const uniquePersonalEmail = `e2e.personal.${Date.now()}@gmail.com`;
       const uniquePhone = `9${String(Date.now()).slice(-9)}`;
       const empPassword = 'Employee@123';
       const createdEmp = await apiRequest(baseUrl, 'POST', '/employees', adminToken, {
         first_name: 'Kiran',
         last_name: 'Verma',
         company_email: uniqueEmail,
+        personal_email: uniquePersonalEmail,
         phone: uniquePhone,
         password: empPassword,
         confirm_password: empPassword,

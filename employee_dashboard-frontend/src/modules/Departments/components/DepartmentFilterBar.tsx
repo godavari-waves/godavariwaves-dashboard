@@ -103,6 +103,7 @@ export const DepartmentFilterBar: React.FC<DepartmentFilterBarProps> = ({
             >
               <option value="All">All Statuses</option>
               <option value="Active">Active</option>
+              <option value="Inactive">Inactive</option>
               <option value="Under Review">Under Review</option>
             </select>
           </div>

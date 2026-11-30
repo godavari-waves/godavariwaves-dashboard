@@ -24,6 +24,13 @@ import { useAttendance } from '../hooks/useAttendance';
 import { attendanceService } from '../services/attendance.service';
 import { apiClient, extractApiError } from '../../../api/apiClient';
 import {
+  formatDateDisplay,
+  formatLateDuration,
+  formatTime12Hour,
+  formatWorkingDuration,
+  toTimeInputHHMM,
+} from '../../../helpers/attendance.helper';
+import {
   AttendanceCorrectionRequest,
   AttendanceRow,
   AttendanceStatus,
@@ -113,10 +120,10 @@ const AttendanceDrawer: React.FC<AttendanceDrawerProps> = ({ row, mode, onClose,
   const monthlyCount = (status: AttendanceStatus) =>
     monthRows.filter((entry) => entry.status === status).length;
   const events = [
-    { label: 'Login', time: row.loginTime, color: 'bg-emerald-500' },
+    { label: 'Login', time: row.loginTime ? formatTime12Hour(row.loginTime, '') : null, color: 'bg-emerald-500' },
     { label: 'Break', time: null, color: 'bg-slate-300' },
     { label: 'Resume', time: null, color: 'bg-slate-300' },
-    { label: 'Logout', time: row.logoutTime, color: 'bg-blue-500' },
+    { label: 'Logout', time: row.logoutTime ? formatTime12Hour(row.logoutTime, '') : null, color: 'bg-blue-500' },
   ];
 
   return (
@@ -160,10 +167,10 @@ const AttendanceDrawer: React.FC<AttendanceDrawerProps> = ({ row, mode, onClose,
                 <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-500">Attendance details</h3>
                 <div className="grid grid-cols-2 gap-3">
                   {[
-                    ['Login Time', row.loginTime ?? '—'],
-                    ['Logout Time', row.logoutTime ?? '—'],
+                    ['Login Time', formatTime12Hour(row.loginTime, '—')],
+                    ['Logout Time', formatTime12Hour(row.logoutTime, '—')],
                     ['Working Hours', attendanceService.formatWorkingHours(row.workingMinutes)],
-                    ['Late Minutes', row.lateMinutes ? `${row.lateMinutes} minutes` : '—'],
+                    ['Late Duration', row.lateMinutes ? formatLateDuration(row.lateMinutes) : '—'],
                     ['Status', row.status],
                   ].map(([label, value]) => (
                     <div key={label} className="rounded-xl border border-slate-200 p-3">
@@ -210,7 +217,7 @@ const AttendanceDrawer: React.FC<AttendanceDrawerProps> = ({ row, mode, onClose,
                 {monthRows.map((entry) => (
                   <div key={entry.date} className="grid grid-cols-4 gap-2 border-b border-slate-100 px-3 py-2 text-[11px] last:border-0">
                     <span className="font-medium text-slate-700">{entry.date}</span>
-                    <span className="text-slate-500">{entry.loginTime ?? '—'} / {entry.logoutTime ?? '—'}</span>
+                    <span className="text-slate-500">{formatTime12Hour(entry.loginTime, '—')} / {formatTime12Hour(entry.logoutTime, '—')}</span>
                     <span className="text-slate-500">{attendanceService.formatWorkingHours(entry.workingMinutes)}</span>
                     <span className="font-semibold text-slate-700">{entry.status}</span>
                   </div>
@@ -237,8 +244,8 @@ interface CorrectionModalProps {
 }
 
 const CorrectionModal: React.FC<CorrectionModalProps> = ({ row, onClose, onSave }) => {
-  const [loginTime, setLoginTime] = useState(row.loginTime ?? '');
-  const [logoutTime, setLogoutTime] = useState(row.logoutTime ?? '');
+  const [loginTime, setLoginTime] = useState(toTimeInputHHMM(row.loginTime));
+  const [logoutTime, setLogoutTime] = useState(toTimeInputHHMM(row.logoutTime));
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
 
@@ -327,7 +334,7 @@ export const AdminAttendancePage: React.FC = () => {
       { key: 'absent', label: 'Absent Employees', count: count('Absent'), description: 'No login by 11:00 AM' },
       { key: 'leave', label: 'Employees On Leave', count: count('On Leave'), description: 'Approved leave today' },
       { key: 'half-day', label: 'Half Day Employees', count: count('Half Day'), description: 'Less than 4 working hours' },
-      { key: 'not-logged-in', label: 'Not Logged In', count: count('Not Logged In'), description: 'No login recorded yet' },
+      { key: 'not-logged-in', label: 'Not Checked In', count: count('Not Logged In'), description: 'No clock-in recorded yet' },
       { key: 'corrections', label: 'Correction Requests', count: pendingCorrections.length, description: 'Awaiting admin review' },
     ];
     return definitions.map((item) => ({
@@ -412,22 +419,63 @@ export const AdminAttendancePage: React.FC = () => {
     window.setTimeout(() => setNotice(''), 3500);
   };
 
-  const exportRows = (format: 'csv' | 'excel') => {
-    const headers = ['Date', 'Employee ID', 'Employee Name', 'Department', 'Designation', 'Login Time', 'Logout Time', 'Working Hours', 'Late Minutes', 'Status'];
-    const lines = reportRows.map((row) => [
-      row.date,
-      row.employee.employeeId,
-      `${row.employee.firstName} ${row.employee.lastName}`,
-      row.employee.department,
-      row.employee.designation,
-      row.loginTime ?? '',
-      row.logoutTime ?? '',
-      attendanceService.formatWorkingHours(row.workingMinutes),
-      row.lateMinutes,
-      row.status,
-    ]);
+  const exportRows = async (format: 'csv' | 'excel') => {
+    const formattedRows = reportRows.map((row) => ({
+      date: row.date,
+      employeeId: row.employee.employeeId,
+      employeeName: `${row.employee.firstName} ${row.employee.lastName}`,
+      department: row.employee.department,
+      designation: row.employee.designation,
+      loginTime: formatTime12Hour(row.loginTime, '-'),
+      logoutTime: formatTime12Hour(row.logoutTime, '-'),
+      workingMinutes: row.workingMinutes,
+      lateMinutes: row.lateMinutes,
+      status: row.status,
+    }));
+
+    if (format === 'excel') {
+      try {
+        const res = await apiClient.post(
+          '/attendance/admin/export',
+          { rows: formattedRows },
+          { responseType: 'blob' }
+        );
+        const url = URL.createObjectURL(new Blob([res.data]));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `attendance-${reportType}-${selectedDate}.xlsx`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+        showNotice('Attendance Excel (.xlsx) report exported.');
+        return;
+      } catch {
+        // Fallback to formatted UTF-8 BOM CSV if backend is unreachable
+      }
+    }
+
+    const headers = ['Date', 'Employee ID', 'Employee Name', 'Department', 'Designation', 'Clock In', 'Clock Out', 'Working Hours', 'Late Duration', 'Status'];
+    const lines = reportRows.map((row) => {
+      const workingDisplay =
+        row.loginTime && !row.logoutTime && row.status !== 'Absent'
+          ? 'In Progress'
+          : formatWorkingDuration(row.workingMinutes, 0, '-');
+      return [
+        formatDateDisplay(row.date),
+        row.employee.employeeId,
+        `${row.employee.firstName} ${row.employee.lastName}`,
+        row.employee.department,
+        row.employee.designation,
+        formatTime12Hour(row.loginTime, '-'),
+        formatTime12Hour(row.logoutTime, '-'),
+        workingDisplay,
+        formatLateDuration(row.lateMinutes),
+        row.status,
+      ];
+    });
     const escape = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`;
-    const csv = [headers, ...lines].map((line) => line.map(escape).join(',')).join('\r\n');
+    const csv = '\uFEFF' + [headers, ...lines].map((line) => line.map(escape).join(',')).join('\r\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -456,8 +504,14 @@ export const AdminAttendancePage: React.FC = () => {
         reason,
       });
 
-      // 2. Also update local attendance service state
-      attendanceService.correctAttendance(row.employee.id, row.date, loginTime, logoutTime, reason);
+      // 2. Also update local attendance service state in 12-hour format
+      attendanceService.correctAttendance(
+        row.employee.id,
+        row.date,
+        formatTime12Hour(loginTime, loginTime),
+        logoutTime ? formatTime12Hour(logoutTime, logoutTime) : '',
+        reason
+      );
 
       setCorrectionRow(null);
       setSelectedDrawer(null);
@@ -653,7 +707,7 @@ export const AdminAttendancePage: React.FC = () => {
                   <div key={request.id} className="flex flex-col gap-3 rounded-xl border border-slate-200 p-3 sm:flex-row sm:items-center sm:justify-between">
                     <div>
                       <p className="text-xs font-bold text-slate-900">{employee ? `${employee.firstName} ${employee.lastName}` : request.employeeKey} · {request.date}</p>
-                      <p className="mt-1 text-[11px] text-slate-500">Login: {request.loginTime ?? '—'} · Logout: {request.logoutTime ?? '—'}</p>
+                      <p className="mt-1 text-[11px] text-slate-500">Login: {formatTime12Hour(request.loginTime, '—')} · Logout: {formatTime12Hour(request.logoutTime, '—')}</p>
                       <p className="mt-1 text-[11px] text-slate-600">{request.reason}</p>
                     </div>
                     <div className="flex gap-2">

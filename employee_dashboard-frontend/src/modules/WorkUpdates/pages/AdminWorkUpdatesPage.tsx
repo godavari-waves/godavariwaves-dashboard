@@ -22,6 +22,7 @@ import WorkUpdateSummaryCard from '../components/WorkUpdateSummaryCard';
 import WorkUpdateTable from '../components/WorkUpdateTable';
 import { workUpdateService } from '../services/workUpdate.service';
 import employeeService from '../../Employee/services/employee.service';
+import { formatDateDisplay, formatTime12Hour } from '../../../helpers/attendance.helper';
 import type {
   WorkUpdateFilter,
   WorkUpdateReportType,
@@ -155,10 +156,17 @@ function AdminWorkUpdatesPage() {
       void workUpdateService.syncFromBackend().catch(() => {});
       refreshData();
     }, 15000);
+    const onSync = () => {
+      void employeeService.syncFromBackend().catch(() => {});
+      void workUpdateService.syncFromBackend().catch(() => {});
+      refreshData();
+    };
+    window.addEventListener('gw:hrms-sync', onSync);
     window.addEventListener('storage', refreshData);
     return () => {
       unsubscribe();
       window.clearInterval(refreshTimer);
+      window.removeEventListener('gw:hrms-sync', onSync);
       window.removeEventListener('storage', refreshData);
     };
   }, [refreshData, selectedDate]);
@@ -307,7 +315,7 @@ function AdminWorkUpdatesPage() {
     ];
     const escapeCell = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`;
     const lines = filteredRows.map((row) => [
-      row.date,
+      formatDateDisplay(row.date),
       row.employee.employeeId,
       `${row.employee.firstName} ${row.employee.lastName}`,
       row.employee.department,
@@ -315,8 +323,8 @@ function AdminWorkUpdatesPage() {
       row.update?.workSummary ?? '',
       row.update?.attachment?.name ?? '',
       row.update?.progressPercentage ?? '',
-      row.update?.submittedAt ?? '',
-      row.logoutTime ?? '',
+      row.update?.submittedAt ? formatTime12Hour(row.update.submittedAt, '') : '',
+      formatTime12Hour(row.logoutTime, ''),
       row.status,
       row.update?.adminRemarks?.map((remark) => remark.text).join(' | ') ?? '',
     ].map(escapeCell).join(','));

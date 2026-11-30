@@ -82,7 +82,7 @@ export const DepartmentTeamModal: React.FC<DepartmentTeamModalProps> = ({
                   {department.name} Team Roster
                 </h3>
                 <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-[#1E3A8A]">
-                  {department.totalEmployees} Employees Total
+                  {employees.length} Employees ({employees.filter((e) => e.status === 'Active').length} Active)
                 </span>
               </div>
               <p className="text-xs text-[#6B7280]">

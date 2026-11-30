@@ -197,7 +197,7 @@ export const seedDefaultData = async (): Promise<void> => {
     }
   }
 
-  // 5. Seed Leave Types
+  // 5. Seed Leave Types (Monthly Company Policy: 1 Casual/mo, 2 Sick/mo, Unlimited Emergency)
   const leaveTypeSeeds = [
     {
       name: 'Casual Leave',
@@ -205,23 +205,23 @@ export const seedDefaultData = async (): Promise<void> => {
       default_days_per_year: 12,
       carry_forward_allowed: false,
       requires_attachment: false,
-      description: 'Personal and planned casual time off',
+      description: '1 leave per month (resets monthly)',
     },
     {
       name: 'Sick Leave',
       code: 'SL',
-      default_days_per_year: 10,
+      default_days_per_year: 24,
       carry_forward_allowed: false,
       requires_attachment: false,
-      description: 'Medical recovery and health-related leave',
+      description: '2 leaves per month (resets monthly)',
     },
     {
       name: 'Emergency Leave',
       code: 'EL',
-      default_days_per_year: 5,
+      default_days_per_year: 0,
       carry_forward_allowed: false,
       requires_attachment: false,
-      description: 'Unforeseen personal or family emergencies',
+      description: 'Unlimited emergency leave (Admin approval required)',
     },
   ];
   const leaveTypes: LeaveType[] = [];
