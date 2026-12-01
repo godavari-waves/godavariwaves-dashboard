@@ -80,7 +80,6 @@ function LoginForm({ portal }: LoginFormProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [rememberMe, setRememberMe] = useState(false);
   const [touched, setTouched] = useState({ email: false, password: false });
   const [submitted, setSubmitted] = useState(false);
   const [authError, setAuthError] = useState('');
@@ -115,7 +114,7 @@ function LoginForm({ portal }: LoginFormProps) {
 
     setIsLoading(true);
     try {
-      const user = await login(email, password, rememberMe, portal);
+      const user = await login(email, password, true, portal);
       const isAdminUser =
         (user.role === 'Admin' || user.role === 'HR') &&
         (user.dashboardAccess === 'admin' || user.dashboardAccess === 'both');
@@ -165,7 +164,7 @@ function LoginForm({ portal }: LoginFormProps) {
             name="email"
             onBlur={() => setTouched((previous) => ({ ...previous, email: true }))}
             onChange={(event) => updateEmail(event.target.value)}
-            placeholder="admin@gmail.com"
+            placeholder={portal === 'employee' ? 'employee@gmail.com' : 'admin@gmail.com'}
             type="email"
             value={email}
             aria-describedby={errors.email ? 'company-email-error' : undefined}
@@ -238,18 +237,6 @@ function LoginForm({ portal }: LoginFormProps) {
             <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5" /> Password meets security requirements
           </p>
         )}
-      </div>
-
-      <div className="flex min-w-0 items-center justify-between gap-3 pt-0.5">
-        <label className="inline-flex cursor-pointer items-center gap-2.5 text-sm text-slate-600">
-          <input
-            checked={rememberMe}
-            className="h-4 w-4 cursor-pointer rounded border-slate-300 text-blue-600 accent-blue-600 focus:ring-2 focus:ring-blue-600/30"
-            onChange={(event) => setRememberMe(event.target.checked)}
-            type="checkbox"
-          />
-          Remember me
-        </label>
       </div>
 
       {authError && (
