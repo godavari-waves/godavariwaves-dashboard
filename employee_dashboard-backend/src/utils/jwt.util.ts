@@ -9,6 +9,7 @@ export interface JwtUserPayload {
   dashboardAccess: string;
   permissions?: string[];
   loginTimestamp?: number;
+  sessionId?: string;
 }
 
 export const generateAccessToken = (payload: JwtUserPayload): string => {

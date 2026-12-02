@@ -363,6 +363,18 @@ export const initializeDatabase = async (): Promise<void> => {
       logger.warn(`Could not verify/add leave_balances.${m.column} column:`, err);
     }
   }
+  // Safe additive column migration for users.active_session_id (single-session enforcement)
+  try {
+    const [cols] = await sequelize.query("SHOW COLUMNS FROM users LIKE 'active_session_id'");
+    if (Array.isArray(cols) && cols.length === 0) {
+      await sequelize.query(
+        'ALTER TABLE users ADD COLUMN active_session_id VARCHAR(64) NULL AFTER last_login_at'
+      );
+      logger.info('Added users.active_session_id column cleanly.');
+    }
+  } catch (err) {
+    logger.warn('Could not verify/add users.active_session_id column:', err);
+  }
   logger.info('Sequelize models verified against MySQL 8.');
   await seedDefaultData();
   logger.info('Default reference records verified without overwriting existing data.');

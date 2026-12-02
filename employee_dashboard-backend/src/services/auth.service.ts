@@ -196,6 +196,7 @@ export class AuthService {
     failedLoginTracker.delete(trackerKey);
 
     const loginTimestamp = Date.now();
+    const sessionId = crypto.randomUUID();
     const jwtPayload: JwtUserPayload = {
       userId: user.id,
       employeeId: safeUser.employee?.id ?? null,
@@ -204,12 +205,14 @@ export class AuthService {
       dashboardAccess: user.dashboard_access,
       permissions: safeUser.permissions,
       loginTimestamp,
+      sessionId,
     };
 
     const accessToken = generateAccessToken(jwtPayload);
     const refreshToken = generateRefreshToken(jwtPayload);
 
     user.last_login_at = new Date(loginTimestamp);
+    user.active_session_id = sessionId;
     user.refresh_token_hash = await hashPassword(refreshToken);
     await user.save();
 
@@ -255,6 +258,13 @@ export class AuthService {
       throw new AppError('Refresh token mismatch.', 401);
     }
 
+    if (user.active_session_id && decoded.sessionId && decoded.sessionId !== user.active_session_id) {
+      throw new AppError(
+        'Your session has expired because you logged in from another device. Please log in again.',
+        401
+      );
+    }
+
     const safeUser = this.buildSafeUserResponse(user);
     const jwtPayload: JwtUserPayload = {
       userId: user.id,
@@ -263,6 +273,8 @@ export class AuthService {
       role: safeUser.role,
       dashboardAccess: user.dashboard_access,
       permissions: safeUser.permissions,
+      loginTimestamp: decoded.loginTimestamp,
+      sessionId: user.active_session_id || decoded.sessionId,
     };
 
     const accessToken = generateAccessToken(jwtPayload);
@@ -270,7 +282,10 @@ export class AuthService {
   }
 
   public async logout(userId: number, ipAddress?: string) {
-    await User.update({ refresh_token_hash: null }, { where: { id: userId } });
+    await User.update(
+      { refresh_token_hash: null, active_session_id: null },
+      { where: { id: userId } }
+    );
     await auditLogService.log({
       userId,
       action: 'LOGOUT',

@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { apiClient, extractApiError } from '../../../api/apiClient';
 import { useToast } from '../../../providers/ToastProvider';
+import { useLiveSync } from '../../../hooks/useLiveSync';
 import {
   calculateLateMinutesFromClockIn,
   formatLateDuration,
@@ -72,14 +73,7 @@ export const EmployeeAttendancePage: React.FC = () => {
     }
   }, [year, month, statusFilter, showToast]);
 
-  useEffect(() => {
-    fetchAll();
-    const onSync = () => {
-      void fetchAll();
-    };
-    window.addEventListener('gw:hrms-sync', onSync);
-    return () => window.removeEventListener('gw:hrms-sync', onSync);
-  }, [fetchAll]);
+  useLiveSync(fetchAll);
 
   useEffect(() => {
     if (!todayRecord?.clock_in || todayRecord?.clock_out) return;

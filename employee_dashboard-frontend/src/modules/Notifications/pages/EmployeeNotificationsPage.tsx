@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Bell, CheckCheck, ExternalLink, Check, CheckCircle2, XCircle } from 'lucide-react';
 import { apiClient, extractApiError } from '../../../api/apiClient';
 import { useToast } from '../../../providers/ToastProvider';
+import { useLiveSync } from '../../../hooks/useLiveSync';
 import {
   PageTransition,
   Card,
@@ -38,14 +39,7 @@ export const EmployeeNotificationsPage: React.FC = () => {
     }
   }, [filterRead, category, showToast]);
 
-  useEffect(() => {
-    loadNotifications();
-    const onSync = () => {
-      void loadNotifications();
-    };
-    window.addEventListener('gw:notifications-updated', onSync);
-    return () => window.removeEventListener('gw:notifications-updated', onSync);
-  }, [loadNotifications]);
+  useLiveSync(loadNotifications, { extraEvents: ['gw:notifications-updated'] });
 
   const markRead = async (id: number) => {
     try {

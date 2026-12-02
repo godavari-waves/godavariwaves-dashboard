@@ -11,6 +11,7 @@ import {
 import { AppError } from '../utils/appError.util';
 import notificationService from './notification.service';
 import auditLogService from './auditLog.service';
+import emitHrmsSync from '../utils/syncEmitter.util';
 
 // Protected fields that employees CANNOT directly edit (must go through Admin or are immutable)
 const PROTECTED_FIELDS = new Set([
@@ -87,6 +88,7 @@ export class ProfileService {
       entityType: 'Employee',
       entityId: employeeId,
     });
+    emitHrmsSync('employee', 'AVATAR_UPDATED', { employeeId });
     return { profile_picture: pictureUrl };
   }
 
@@ -143,6 +145,7 @@ export class ProfileService {
       newValues: { field, requestedValue: dto.requested_value },
     });
 
+    emitHrmsSync('employee', 'PROFILE_REQUEST_SUBMITTED', { employeeId, requestId: reqRecord.id });
     return reqRecord;
   }
 
@@ -233,6 +236,10 @@ export class ProfileService {
       newValues: { status: action, rejectionReason },
     });
 
+    emitHrmsSync('employee', `PROFILE_${action.toUpperCase()}`, {
+      employeeId: reqRecord.employee_id,
+      requestId: reqRecord.id,
+    });
     return reqRecord;
   }
 }

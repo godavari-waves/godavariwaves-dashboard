@@ -12,6 +12,7 @@ import { AppError } from '../utils/appError.util';
 import { getTodayDateString } from '../utils/dateUtils.util';
 import notificationService from './notification.service';
 import auditLogService from './auditLog.service';
+import emitHrmsSync from '../utils/syncEmitter.util';
 
 export class TaskService {
   public async createTask(
@@ -71,6 +72,7 @@ export class TaskService {
       newValues: { title: task.title, assignedTo: assignee.id, dueDate: task.due_date },
     });
 
+    emitHrmsSync('all', 'TASK_ASSIGNED', { employeeId: assignee.id, taskId: task.id });
     return this.getTaskById(task.id);
   }
 
@@ -194,6 +196,7 @@ export class TaskService {
       newValues: { status: task.status, progress: task.progress },
     });
 
+    emitHrmsSync('all', 'TASK_UPDATED', { employeeId, taskId: task.id, status: task.status });
     return this.getTaskById(task.id);
   }
 
@@ -260,6 +263,7 @@ export class TaskService {
       entityId: task.id,
       newValues: dto,
     });
+    emitHrmsSync('all', 'TASK_UPDATED', { employeeId: task.assigned_to, taskId: task.id });
     return this.getTaskById(task.id);
   }
 
@@ -273,6 +277,7 @@ export class TaskService {
       entityType: 'Task',
       entityId: taskId,
     });
+    emitHrmsSync('all', 'TASK_DELETED', { taskId });
     return { deleted: true };
   }
 }

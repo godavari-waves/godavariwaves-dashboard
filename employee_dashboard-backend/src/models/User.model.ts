@@ -8,6 +8,7 @@ export interface UserAttributes {
   dashboard_access: 'admin' | 'employee' | 'both';
   is_active: boolean;
   last_login_at?: Date | null;
+  active_session_id?: string | null;
   refresh_token_hash?: string | null;
   reset_token?: string | null;
   reset_token_expires?: Date | null;
@@ -21,6 +22,7 @@ export type UserCreationAttributes = Optional<
   | 'dashboard_access'
   | 'is_active'
   | 'last_login_at'
+  | 'active_session_id'
   | 'refresh_token_hash'
   | 'reset_token'
   | 'reset_token_expires'
@@ -34,6 +36,7 @@ export class User extends Model<UserAttributes, UserCreationAttributes> implemen
   public dashboard_access!: 'admin' | 'employee' | 'both';
   public is_active!: boolean;
   public last_login_at?: Date | null;
+  public active_session_id?: string | null;
   public refresh_token_hash?: string | null;
   public reset_token?: string | null;
   public reset_token_expires?: Date | null;
@@ -54,6 +57,7 @@ export class User extends Model<UserAttributes, UserCreationAttributes> implemen
         },
         is_active: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
         last_login_at: { type: DataTypes.DATE, allowNull: true },
+        active_session_id: { type: DataTypes.STRING(64), allowNull: true },
         refresh_token_hash: { type: DataTypes.STRING(255), allowNull: true },
         reset_token: { type: DataTypes.STRING(255), allowNull: true },
         reset_token_expires: { type: DataTypes.DATE, allowNull: true },

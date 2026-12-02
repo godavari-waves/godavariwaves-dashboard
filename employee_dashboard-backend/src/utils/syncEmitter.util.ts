@@ -5,10 +5,12 @@ export type SyncModule =
   | 'department'
   | 'attendance'
   | 'leave'
+  | 'task'
   | 'work_update'
   | 'notification'
   | 'history'
-  | 'audit';
+  | 'audit'
+  | 'all';
 
 export function emitHrmsSync(
   module: SyncModule,

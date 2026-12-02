@@ -1,5 +1,5 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
-import { apiClient, clearAuthTokens, getStoredToken, saveAuthTokens } from '../api/apiClient';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { apiClient, clearAuthTokens, clearHrmsDataCache, getStoredToken, saveAuthTokens } from '../api/apiClient';
 import { AuthUser } from '../types/user.types';
 
 interface AuthContextValue {
@@ -18,6 +18,7 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const lastSyncRef = useRef<number>(0);
 
   const refreshUser = useCallback(async () => {
     const token = getStoredToken();
@@ -27,10 +28,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
     try {
+      lastSyncRef.current = Date.now();
       const res = await apiClient.get('/auth/me');
       setUser(res.data.data);
     } catch {
       clearAuthTokens();
+      clearHrmsDataCache();
       setUser(null);
     } finally {
       setLoading(false);
@@ -41,10 +44,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     refreshUser();
     const handleExpired = () => {
       clearAuthTokens();
+      clearHrmsDataCache();
       setUser(null);
     };
+    const handleSyncOrFocus = () => {
+      if (!getStoredToken()) return;
+      if (Date.now() - lastSyncRef.current < 4000) return;
+      void refreshUser();
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        handleSyncOrFocus();
+      }
+    };
     window.addEventListener('gw:auth-expired', handleExpired);
-    return () => window.removeEventListener('gw:auth-expired', handleExpired);
+    window.addEventListener('gw:hrms-sync', handleSyncOrFocus);
+    window.addEventListener('focus', handleSyncOrFocus);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('gw:auth-expired', handleExpired);
+      window.removeEventListener('gw:hrms-sync', handleSyncOrFocus);
+      window.removeEventListener('focus', handleSyncOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, [refreshUser]);
 
   const login = useCallback(
@@ -56,8 +78,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     ): Promise<AuthUser> => {
       const res = await apiClient.post('/auth/login', { email, password, portal });
       const { accessToken, refreshToken, user: loggedInUser } = res.data.data;
+      clearHrmsDataCache();
       saveAuthTokens(accessToken, refreshToken, remember);
       setUser(loggedInUser);
+      window.dispatchEvent(new CustomEvent('gw:hrms-sync', { detail: { module: 'all', action: 'LOGIN' } }));
+      window.dispatchEvent(new Event('gw:notifications-updated'));
       return loggedInUser;
     },
     []
@@ -70,6 +95,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Ignore network errors during logout
     } finally {
       clearAuthTokens();
+      clearHrmsDataCache();
       setUser(null);
     }
   }, []);

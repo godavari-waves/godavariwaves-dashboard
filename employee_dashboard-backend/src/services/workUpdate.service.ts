@@ -120,6 +120,7 @@ export class WorkUpdateService {
       entityId: record.id,
     });
 
+    emitHrmsSync('work_update', 'RESUBMITTED', { employeeId, workUpdateId: record.id });
     return record;
   }
 
@@ -204,6 +205,11 @@ export class WorkUpdateService {
       newValues: { status, feedback },
     });
 
+    emitHrmsSync('work_update', `REVIEWED_${status.replace(/\s+/g, '_').toUpperCase()}`, {
+      employeeId: record.employee_id,
+      workUpdateId: record.id,
+      status,
+    });
     return record;
   }
 }

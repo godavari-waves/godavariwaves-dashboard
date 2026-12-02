@@ -3,6 +3,7 @@ import { FileText, Plus, Paperclip, Edit3, MessageSquare } from 'lucide-react';
 import { apiClient, extractApiError } from '../../../api/apiClient';
 import { useToast } from '../../../providers/ToastProvider';
 import { getAssetUrl } from '../../../config/env.config';
+import { useLiveSync } from '../../../hooks/useLiveSync';
 import {
   PageTransition,
   Card,
@@ -45,14 +46,7 @@ export const EmployeeWorkUpdatesPage: React.FC = () => {
     }
   }, [statusFilter, showToast]);
 
-  useEffect(() => {
-    loadUpdates();
-    const onSync = () => {
-      void loadUpdates();
-    };
-    window.addEventListener('gw:hrms-sync', onSync);
-    return () => window.removeEventListener('gw:hrms-sync', onSync);
-  }, [loadUpdates]);
+  useLiveSync(loadUpdates);
 
   const openNewModal = useCallback(() => {
     setEditingItem(null);

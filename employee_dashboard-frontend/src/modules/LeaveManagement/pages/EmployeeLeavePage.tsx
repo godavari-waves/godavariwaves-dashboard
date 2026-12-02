@@ -10,6 +10,7 @@ import {
 import { apiClient, extractApiError } from '../../../api/apiClient';
 import { useToast } from '../../../providers/ToastProvider';
 import { getAssetUrl } from '../../../config/env.config';
+import { useLiveSync } from '../../../hooks/useLiveSync';
 import {
   PageTransition,
   Card,
@@ -62,20 +63,7 @@ export const EmployeeLeavePage: React.FC = () => {
     }
   }, [leaveTypeId, showToast]);
 
-  useEffect(() => {
-    loadData();
-    const timer = setInterval(() => {
-      void loadData();
-    }, 15000);
-    const onSync = () => {
-      void loadData();
-    };
-    window.addEventListener('gw:hrms-sync', onSync);
-    return () => {
-      clearInterval(timer);
-      window.removeEventListener('gw:hrms-sync', onSync);
-    };
-  }, [loadData]);
+  useLiveSync(loadData);
 
   // Live preview of working days, holidays, weekends, and team leave conflicts
   useEffect(() => {

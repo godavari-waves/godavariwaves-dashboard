@@ -74,12 +74,21 @@ export const EmployeeLayout: React.FC = () => {
   useEffect(() => {
     if (!isAuthenticated) return;
     fetchUnreadCount();
-    const timer = setInterval(fetchUnreadCount, 30000);
+    const timer = setInterval(fetchUnreadCount, 15000);
     const onRefresh = () => fetchUnreadCount();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') fetchUnreadCount();
+    };
     window.addEventListener('gw:notifications-updated', onRefresh);
+    window.addEventListener('gw:hrms-sync', onRefresh);
+    window.addEventListener('focus', onRefresh);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       clearInterval(timer);
       window.removeEventListener('gw:notifications-updated', onRefresh);
+      window.removeEventListener('gw:hrms-sync', onRefresh);
+      window.removeEventListener('focus', onRefresh);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [isAuthenticated]);
 

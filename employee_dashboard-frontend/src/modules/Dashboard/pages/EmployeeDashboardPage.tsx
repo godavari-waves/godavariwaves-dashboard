@@ -17,6 +17,7 @@ import type { LucideIcon } from 'lucide-react';
 import { apiClient, extractApiError } from '../../../api/apiClient';
 import { useToast } from '../../../providers/ToastProvider';
 import { getAssetUrl } from '../../../config/env.config';
+import { useLiveSync } from '../../../hooks/useLiveSync';
 import {
   calculateLateMinutesFromClockIn,
   formatLateDuration,
@@ -147,20 +148,7 @@ export const EmployeeDashboardPage: React.FC = () => {
     }
   }, []);
 
-  useEffect(() => {
-    loadDashboard();
-    const timer = setInterval(() => {
-      void loadDashboard();
-    }, 15000);
-    const onSync = () => {
-      void loadDashboard();
-    };
-    window.addEventListener('gw:hrms-sync', onSync);
-    return () => {
-      clearInterval(timer);
-      window.removeEventListener('gw:hrms-sync', onSync);
-    };
-  }, [loadDashboard]);
+  useLiveSync(loadDashboard);
 
   const activeClockInIso =
     data?.todayAttendance?.clock_in && !data?.todayAttendance?.clock_out

@@ -1,8 +1,8 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight, CheckCircle2, Eye, EyeOff, LoaderCircle, LockKeyhole, Mail } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
-import { extractApiError } from '../../../api/apiClient';
+import { extractApiError, SESSION_EXPIRED_NOTICE_KEY } from '../../../api/apiClient';
 
 interface LoginFormErrors {
   email: string;
@@ -86,6 +86,18 @@ function LoginForm({ portal }: LoginFormProps) {
   const [isLoading, setIsLoading] = useState(false);
   const navigate = useNavigate();
   const { login } = useAuth();
+
+  useEffect(() => {
+    try {
+      const notice = sessionStorage.getItem(SESSION_EXPIRED_NOTICE_KEY);
+      if (notice) {
+        setAuthError(notice);
+        sessionStorage.removeItem(SESSION_EXPIRED_NOTICE_KEY);
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+  }, []);
 
   const rawEmailError = validateLoginEmail(email);
   const rawPasswordError = validateLoginPassword(password);

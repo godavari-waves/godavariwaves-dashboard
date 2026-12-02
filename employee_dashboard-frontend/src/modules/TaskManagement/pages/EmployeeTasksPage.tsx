@@ -11,6 +11,7 @@ import {
 import { apiClient, extractApiError } from '../../../api/apiClient';
 import { useToast } from '../../../providers/ToastProvider';
 import { getAssetUrl } from '../../../config/env.config';
+import { useLiveSync } from '../../../hooks/useLiveSync';
 import {
   PageTransition,
   Card,
@@ -48,9 +49,7 @@ export const EmployeeTasksPage: React.FC = () => {
     }
   }, [showToast]);
 
-  useEffect(() => {
-    loadTasks();
-  }, [loadTasks]);
+  useLiveSync(loadTasks);
 
   const openTaskDrawer = (task: TaskItem) => {
     setSelectedTask(task);

@@ -10,6 +10,7 @@ import { apiClient, extractApiError } from '../../../api/apiClient';
 import { useToast } from '../../../providers/ToastProvider';
 import { useAuth } from '../../../context/AuthContext';
 import { getAssetUrl } from '../../../config/env.config';
+import { useLiveSync } from '../../../hooks/useLiveSync';
 import {
   PageTransition,
   Card,
@@ -84,9 +85,7 @@ export const EmployeeProfilePage: React.FC = () => {
     }
   }, []);
 
-  useEffect(() => {
-    loadProfile();
-  }, [loadProfile]);
+  useLiveSync(loadProfile);
 
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
