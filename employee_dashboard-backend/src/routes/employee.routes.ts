@@ -36,6 +36,7 @@ router.patch('/:id/activate', requireAdmin, employeeController.activateEmployee)
 router.patch('/:id/deactivate', requireAdmin, employeeController.deactivateEmployee);
 router.patch('/:id/dashboard-access', requireAdmin, employeeController.toggleDashboardAccess);
 router.post('/:id/reset-password', requireAdmin, validateRequest(resetEmployeePasswordSchema), employeeController.resetPassword);
+router.patch('/:id/restore', requireAdmin, employeeController.restoreEmployee);
 router.delete('/:id', requireAdmin, employeeController.softDeleteEmployee);
 
 export default router;

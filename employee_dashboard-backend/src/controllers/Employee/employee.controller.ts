@@ -43,6 +43,7 @@ export class EmployeeController {
         search: req.query.search as string | undefined,
         departmentId: req.query.departmentId ? Number(req.query.departmentId) : undefined,
         status: req.query.status as string | undefined,
+        includeDeleted: req.query.includeDeleted === 'true' || req.query.includeDeleted === '1',
         page: req.query.page ? Number(req.query.page) : 1,
         limit: req.query.limit ? Number(req.query.limit) : 20,
       });
@@ -141,6 +142,15 @@ export class EmployeeController {
     try {
       const result = await employeeService.softDeleteEmployee(Number(req.params.id), req.user!.userId);
       sendSuccess(res, result, 'Employee soft-deleted successfully');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async restoreEmployee(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const result = await employeeService.restoreEmployee(Number(req.params.id), req.user!.userId);
+      sendSuccess(res, result, 'Employee restored successfully');
     } catch (error) {
       next(error);
     }

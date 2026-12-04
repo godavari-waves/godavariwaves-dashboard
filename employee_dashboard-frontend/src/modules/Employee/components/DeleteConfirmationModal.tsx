@@ -54,7 +54,7 @@ export const DeleteConfirmationModal: React.FC<DeleteConfirmationModalProps> = (
             </p>
           )}
           <p className="text-xs text-slate-500 bg-slate-50 p-3 rounded-lg border border-slate-200">
-            Note: Records will be <strong>soft-deleted</strong> and archived for compliance and historical audit logs. Login will be revoked immediately.
+            This action will <strong>soft delete</strong> the employee. The employee and all related records will be preserved and can be restored later.
           </p>
         </div>
 

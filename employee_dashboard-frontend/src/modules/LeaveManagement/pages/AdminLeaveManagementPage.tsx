@@ -34,6 +34,8 @@ import RejectLeaveModal from '../components/RejectLeaveModal';
 import LeaveReportsModal from '../components/LeaveReportsModal';
 import { exportLeaveToExcel, exportLeaveToPDF } from '../utils/leaveExport.utils';
 import { getTodayString } from '../constants/leave.constants';
+import { useLiveSync } from '../../../hooks/useLiveSync';
+import { useAuth } from '../../../context/AuthContext';
 
 interface ToastAlert {
   id: string;
@@ -53,6 +55,8 @@ const INITIAL_FILTERS: LeaveFilterOptions = {
 };
 
 export const AdminLeaveManagementPage: React.FC = () => {
+  const { user } = useAuth();
+  const adminDisplayName = user?.employee?.fullName || user?.email || 'Administrator';
   // State
   const [requests, setRequests] = useState<LeaveRequest[]>(() =>
     leaveService.getLeaveRequests()
@@ -87,37 +91,24 @@ export const AdminLeaveManagementPage: React.FC = () => {
     }, 4500);
   };
 
-  // Subscribe to service updates & sync with backend MySQL
+  const fetchSync = useCallback(async () => {
+    try {
+      const synced = await leaveService.syncFromBackend();
+      setRequests(synced);
+      setMetrics(leaveService.getMetrics());
+    } catch {
+      // Fallback to local
+    }
+  }, []);
+
+  useLiveSync(fetchSync);
+
   useEffect(() => {
-    let mounted = true;
-    const fetchSync = async () => {
-      try {
-        const synced = await leaveService.syncFromBackend();
-        if (mounted) {
-          setRequests(synced);
-          setMetrics(leaveService.getMetrics());
-        }
-      } catch {
-        // Fallback to local
-      }
-    };
-
-    fetchSync();
-    const interval = setInterval(fetchSync, 15000);
-    const onSync = () => {
-      void fetchSync();
-    };
-    window.addEventListener('gw:hrms-sync', onSync);
-
     const unsubscribe = leaveService.subscribe((updatedRequests) => {
       setRequests(updatedRequests);
       setMetrics(leaveService.getMetrics());
     });
-
     return () => {
-      mounted = false;
-      clearInterval(interval);
-      window.removeEventListener('gw:hrms-sync', onSync);
       unsubscribe();
     };
   }, []);
@@ -217,7 +208,7 @@ export const AdminLeaveManagementPage: React.FC = () => {
 
     const result = leaveService.approveLeaveRequest(
       requestToApprove.id,
-      'Admin User',
+      adminDisplayName,
       overrideConflict,
       overrideReason
     );
@@ -253,7 +244,7 @@ export const AdminLeaveManagementPage: React.FC = () => {
 
     const result = leaveService.rejectLeaveRequest(
       requestToReject.id,
-      'Admin User',
+      adminDisplayName,
       reason
     );
 
@@ -275,7 +266,7 @@ export const AdminLeaveManagementPage: React.FC = () => {
     try {
       const result = await leaveService.revokeApprovedLeaveRequest(
         request.id,
-        'Admin User',
+        adminDisplayName,
         'Cancelled/Revoked by Admin'
       );
       if (result.success) {

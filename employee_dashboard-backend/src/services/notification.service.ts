@@ -56,9 +56,52 @@ export class NotificationService {
           title,
           message,
           linkUrl: linkUrl || null,
+          metadata: { audience: 'admins' },
         })
       )
     );
+    const io = getIO();
+    if (io) {
+      io.to('admins').emit('notification:new', { category, title, message, link_url: linkUrl || null });
+    }
+  }
+
+  public async syncAdminNotificationHistory(adminUserId: number): Promise<void> {
+    const shared = await Notification.findAll({
+      where: { metadata: { [Op.like]: '%"audience":"admins"%' } },
+      order: [['createdAt', 'DESC']],
+      limit: 100,
+    });
+    if (shared.length === 0) return;
+
+    const existingMine = await Notification.findAll({
+      where: { user_id: adminUserId },
+      attributes: ['title', 'message'],
+    });
+    const seen = new Set(existingMine.map((n) => `${n.title}::${n.message}`));
+    const missingByKey = new Map<string, Notification>();
+
+    for (const item of shared) {
+      const key = `${item.title}::${item.message}`;
+      if (!seen.has(key) && !missingByKey.has(key)) {
+        missingByKey.set(key, item);
+      }
+    }
+
+    if (missingByKey.size > 0) {
+      await Notification.bulkCreate(
+        Array.from(missingByKey.values()).map((item) => ({
+          user_id: adminUserId,
+          employee_id: item.employee_id ?? null,
+          category: item.category,
+          title: item.title,
+          message: item.message,
+          link_url: item.link_url ?? null,
+          metadata: item.metadata ?? JSON.stringify({ audience: 'admins' }),
+          is_read: false,
+        }))
+      );
+    }
   }
 
   public async notifyEmployee(
@@ -84,6 +127,12 @@ export class NotificationService {
     userId: number,
     filters: { isRead?: string; category?: string; page?: number; limit?: number } = {}
   ) {
+    const user = await User.findByPk(userId, { include: [{ model: Role, as: 'role', attributes: ['name'] }] });
+    const roleName = (user?.get('role') as Role | undefined)?.name;
+    if (roleName && (ADMIN_ROLES as readonly string[]).includes(roleName)) {
+      await this.syncAdminNotificationHistory(userId);
+    }
+
     const page = Math.max(1, Number(filters.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(filters.limit) || 20));
     const where: Record<string, unknown> = { user_id: userId };

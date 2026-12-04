@@ -24,6 +24,9 @@ import {
 } from '../../modules/Profile/services/adminProfile.service';
 import notificationService from '../../modules/Notifications/services/notification.service';
 import type { NotificationItem } from '../../modules/Notifications/types/notification.types';
+import { useAuth } from '../../context/AuthContext';
+import { getAssetUrl } from '../../config/env.config';
+import { useLiveSync } from '../../hooks/useLiveSync';
 
 interface AdminHeaderProps {
   onMenuClick: () => void;
@@ -79,7 +82,15 @@ const formatNotificationTime = (timestamp: string): string => {
 };
 
 function AdminHeader({ onMenuClick, onNavigate }: AdminHeaderProps) {
-  const [adminProfile, setAdminProfile] = useState<AdminProfile>(readAdminProfile);
+  const { user } = useAuth();
+  const [fallbackProfile, setFallbackProfile] = useState<AdminProfile>(readAdminProfile);
+  const adminProfile: AdminProfile = user
+    ? {
+        fullName: user.employee?.fullName || user.email.split('@')[0] || 'Admin',
+        email: user.email,
+        avatarUrl: user.employee?.profilePicture ? (getAssetUrl(user.employee.profilePicture) || '') : '',
+      }
+    : fallbackProfile;
   const [notifications, setNotifications] = useState<NotificationItem[]>(() => notificationService.getNotifications());
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -102,20 +113,18 @@ function AdminHeader({ onMenuClick, onNavigate }: AdminHeaderProps) {
   }).format(new Date());
 
   useEffect(() => {
-    const handleProfileUpdated = () => setAdminProfile(readAdminProfile());
+    const handleProfileUpdated = () => setFallbackProfile(readAdminProfile());
     window.addEventListener('ems_profile_updated', handleProfileUpdated);
     return () => window.removeEventListener('ems_profile_updated', handleProfileUpdated);
   }, []);
 
+  useLiveSync(() => notificationService.syncFromBackend(), {
+    extraEvents: ['gw:notifications-updated'],
+  });
+
   useEffect(() => {
-    void notificationService.syncFromBackend();
-    const onNotifSync = () => {
-      void notificationService.syncFromBackend();
-    };
-    window.addEventListener('gw:notifications-updated', onNotifSync);
     const unsub = notificationService.subscribe(setNotifications);
     return () => {
-      window.removeEventListener('gw:notifications-updated', onNotifSync);
       unsub();
     };
   }, []);
@@ -285,7 +294,9 @@ function AdminHeader({ onMenuClick, onNavigate }: AdminHeaderProps) {
               <span className="sm:hidden">Dashboard</span>
               <span className="hidden sm:inline">Admin Dashboard</span>
             </h1>
-            <p className="mt-0.5 hidden text-xs text-slate-500 sm:block">Welcome back, Admin</p>
+            <p className="mt-0.5 hidden text-xs text-slate-500 sm:block">
+              Welcome back, {adminProfile.fullName}
+            </p>
           </div>
         </div>
 
@@ -450,7 +461,7 @@ function AdminHeader({ onMenuClick, onNavigate }: AdminHeaderProps) {
         </div>
       )}
       <div className="flex items-center gap-2 border-t border-slate-100 px-4 py-2 text-[11px] text-slate-500 sm:hidden">
-        <span>Welcome back, Admin</span>
+        <span>Welcome back, {adminProfile.fullName}</span>
         <span className="mx-1 h-1 w-1 rounded-full bg-slate-300" />
         <time>{formattedDate}</time>
       </div>

@@ -330,6 +330,14 @@ export class AttendanceCorrectionService {
       '/employee/attendance-correction'
     );
 
+    const empCorr = await Employee.findByPk(correction.employee_id, { attributes: ['full_name'] });
+    await notificationService.notifyAdmins(
+      'AttendanceCorrection',
+      action === 'Approved' ? 'Attendance Corrected' : 'Attendance Correction Rejected',
+      `${empCorr?.full_name || 'Employee'}'s attendance correction for ${correction.attendance_date} was ${action.toLowerCase()} by ${adminName}.`,
+      '/attendance'
+    );
+
     await auditLogService.log({
       userId: adminUserId,
       action: `ATTENDANCE_CORRECTION_${action.toUpperCase()}`,

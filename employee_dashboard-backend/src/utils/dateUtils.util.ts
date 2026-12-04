@@ -142,6 +142,27 @@ export const formatDateDisplay = (dateStr: string | Date | null | undefined): st
   }).format(d);
 };
 
+export const formatDateDDMMMYYYY = (dateStr: string | Date | null | undefined): string => {
+  const display = formatDateDisplay(dateStr);
+  if (!display || display === '-') return '-';
+  // Convert "03 Dec 2026" -> "03-Dec-2026"
+  return display.includes('-') ? display : display.replace(/\s+/g, '-');
+};
+
+export const formatGeneratedDateTime = (date: Date = new Date()): string => {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: OFFICE_TIMEZONE,
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  }).formatToParts(date);
+  const pick = (type: string) => parts.find((p) => p.type === type)?.value || '';
+  return `${pick('day')}-${pick('month')}-${pick('year')}, ${pick('hour')}:${pick('minute')} ${pick('dayPeriod')}`;
+};
+
 export const formatWorkingDurationText = (
   workingMinutes?: number | null,
   workingHours?: number | null
@@ -214,5 +235,7 @@ export default {
   formatDateTime12Hour,
   toTime24HHMMSS,
   formatDateDisplay,
+  formatDateDDMMMYYYY,
+  formatGeneratedDateTime,
   formatWorkingDurationText,
 };

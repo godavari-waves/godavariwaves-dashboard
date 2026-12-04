@@ -1,15 +1,35 @@
 import { Op } from 'sequelize';
 import ExcelJS from 'exceljs';
-import { Attendance, AttendanceLog, Employee, EmployeeHistory, Department, Setting, WorkUpdate, User } from '../models';
+import {
+  Attendance,
+  AttendanceCorrection,
+  AttendanceLog,
+  Department,
+  Designation,
+  Employee,
+  EmployeeHistory,
+  Holiday,
+  LeaveRequest,
+  Setting,
+  User,
+  WorkUpdate,
+} from '../models';
 import { AppError } from '../utils/appError.util';
 import {
+  formatDateDDMMMYYYY,
   formatDateDisplay,
   formatDateTime12Hour,
+  formatGeneratedDateTime,
   formatTime12Hour,
   formatWorkingDurationText,
+  getDateRange,
+  getOfficeDateParts,
   getTodayDateString,
+  isWeekend,
+  parseTimeToMinutes,
   toTime24HHMMSS,
 } from '../utils/dateUtils.util';
+import { generateAttendancePdfBuffer, AttendancePdfRow } from '../utils/attendancePdf.util';
 import {
   calculateLateMinutes,
   calculateWorkingDuration,
@@ -719,6 +739,13 @@ export class AttendanceService {
       '/employee/attendance-correction'
     );
 
+    await notificationService.notifyAdmins(
+      'Attendance',
+      'Attendance Corrected',
+      `${employee.full_name}'s attendance for ${date} was updated by ${adminName} (${correctedClockIn12} - ${correctedClockOut12}).`,
+      '/attendance'
+    );
+
     await auditLogService.log({
       userId: adminUserId,
       action: 'ADMIN_ATTENDANCE_CORRECTION',
@@ -741,6 +768,436 @@ export class AttendanceService {
 
     emitHrmsSync('attendance', 'CORRECTED', { employeeId, date, status, lateMinutes, lateDuration });
     return this.serializeAttendanceRecord(record, policy);
+  }
+
+  public async buildAdminAttendanceReport(filters: {
+    date?: string;
+    startDate?: string;
+    endDate?: string;
+    dateRangeLabel?: string;
+    department?: string;
+    designation?: string;
+    status?: string;
+    search?: string;
+    reportType?: string;
+    activeSummary?: string;
+  }) {
+    const today = getTodayDateString();
+    let startDate = (filters.startDate || filters.date || today).trim().slice(0, 10);
+    let endDate = (filters.endDate || filters.date || startDate).trim().slice(0, 10);
+    if (startDate > endDate) {
+      [startDate, endDate] = [endDate, startDate];
+    }
+
+    const dates = getDateRange(startDate, endDate).reverse();
+
+    const [settingsRows, policy, employees, attendanceRows, approvedLeaves, holidays, pendingCorrections] =
+      await Promise.all([
+        Setting.findAll({ where: { group: { [Op.in]: ['general', 'company', 'office_policy'] } } }),
+        this.getOfficePolicySettings(),
+        Employee.findAll({
+          where: { is_deleted: false },
+          include: [
+            { model: Department, as: 'department', attributes: ['id', 'name'] },
+            { model: Designation, as: 'designation', attributes: ['id', 'title'] },
+          ],
+          order: [['employee_code', 'ASC']],
+        }),
+        Attendance.findAll({
+          where: { date: { [Op.between]: [startDate, endDate] } },
+          order: [['date', 'DESC']],
+        }),
+        LeaveRequest.findAll({
+          where: {
+            status: 'Approved',
+            start_date: { [Op.lte]: endDate },
+            end_date: { [Op.gte]: startDate },
+          },
+        }),
+        Holiday.findAll({
+          where: {
+            date: { [Op.between]: [startDate, endDate] },
+            is_optional: false,
+          },
+        }),
+        AttendanceCorrection.findAll({
+          where: {
+            status: 'Pending',
+            attendance_date: { [Op.between]: [startDate, endDate] },
+          },
+        }),
+      ]);
+
+    const settingMap = new Map(settingsRows.map((s) => [s.key, s.value]));
+    const companyName =
+      settingMap.get('company_name') || 'Godavari Wave Technologies Pvt. Ltd.';
+    const autoAbsentTime = settingMap.get('auto_absent_time') || OFFICE_POLICY.AUTO_ABSENT_TIME;
+    const autoAbsentMinutes = parseTimeToMinutes(autoAbsentTime);
+    const nowMinutes = getOfficeDateParts(new Date()).minutesOfDay;
+
+    const attendanceMap = new Map<string, Attendance>();
+    for (const rec of attendanceRows) {
+      attendanceMap.set(`${rec.employee_id}:${rec.date}`, rec);
+    }
+
+    const leaveMap = new Map<number, Array<{ start: string; end: string }>>();
+    for (const lv of approvedLeaves) {
+      const arr = leaveMap.get(lv.employee_id) || [];
+      arr.push({ start: lv.start_date, end: lv.end_date });
+      leaveMap.set(lv.employee_id, arr);
+    }
+
+    const holidayMap = new Map<string, string>();
+    for (const h of holidays) {
+      holidayMap.set(h.date, h.name);
+    }
+
+    const pendingCorrectionKeys = new Set<string>();
+    for (const c of pendingCorrections) {
+      pendingCorrectionKeys.add(`${c.employee_id}:${c.attendance_date}`);
+    }
+
+    const allRangeRows: Array<{
+      employee: {
+        id: string;
+        employeeId: string;
+        firstName: string;
+        lastName: string;
+        fullName: string;
+        companyEmail: string;
+        department: string;
+        designation: string;
+        photoUrl?: string | null;
+        joiningDate: string;
+        status: string;
+      };
+      date: string;
+      dateFormatted: string;
+      loginTime: string | null;
+      logoutTime: string | null;
+      workingMinutes: number;
+      workingHoursText: string;
+      lateMinutes: number;
+      lateDuration: string;
+      status: string;
+      remarks: string;
+      isCorrected: boolean;
+      isOnline: boolean;
+      hasPendingCorrection: boolean;
+    }> = [];
+
+    for (const dateStr of dates) {
+      const weekend = isWeekend(dateStr, OFFICE_POLICY.WEEKEND_DAYS);
+      const holidayName = holidayMap.get(dateStr);
+      const isFutureInCurrentPeriod = startDate <= today && dateStr > today;
+
+      for (const emp of employees) {
+        if (emp.joining_date && emp.joining_date > dateStr) continue;
+        if (dateStr >= today && emp.employment_status !== 'Active') continue;
+
+        const empJson = emp.toJSON() as unknown as Record<string, any>;
+        const deptName = empJson.department?.name || 'General';
+        const desigName = empJson.designation?.title || 'Employee';
+        const firstName = emp.first_name || emp.full_name.split(' ')[0] || '';
+        const lastName = emp.last_name || emp.full_name.split(' ').slice(1).join(' ') || '';
+        const rec = attendanceMap.get(`${emp.id}:${dateStr}`) || null;
+        const empLeaves = leaveMap.get(emp.id) || [];
+        const onLeave = empLeaves.some((l) => l.start <= dateStr && dateStr <= l.end);
+        const serialized = rec ? this.serializeAttendanceRecord(rec, policy) : null;
+
+        // Avoid polluting This Week / This Month with synthetic future rows when no DB record/leave exists
+        if (isFutureInCurrentPeriod && !rec && !onLeave) {
+          continue;
+        }
+
+        let status: string;
+        let remarks = '-';
+        let loginTime: string | null = null;
+        let logoutTime: string | null = null;
+        let workingMinutes = 0;
+        let workingHoursText = '-';
+        let lateMinutes = 0;
+        let lateDuration = '0 mins';
+        let isCorrected = false;
+        let isOnline = false;
+
+        if (onLeave) {
+          status = 'On Leave';
+          remarks = 'Approved Leave';
+        } else if (rec && (rec.clock_in || rec.is_corrected)) {
+          const rawStatus = String(serialized?.status || rec.status);
+          status = rawStatus === 'Half-Day' ? 'Half Day' : rawStatus;
+          loginTime = rec.clock_in ? formatTime12Hour(rec.clock_in) : null;
+          if (loginTime === '-') loginTime = null;
+          logoutTime = rec.clock_out ? formatTime12Hour(rec.clock_out) : null;
+          if (logoutTime === '-') logoutTime = null;
+          workingMinutes = Number(serialized?.working_minutes || 0);
+          lateMinutes = Math.max(0, Number(serialized?.late_minutes || 0));
+          lateDuration = String(serialized?.late_duration || formatLateDuration(lateMinutes));
+          isCorrected = Boolean(rec.is_corrected);
+          isOnline = Boolean(rec.clock_in && !rec.clock_out && dateStr === today);
+          if (loginTime && !logoutTime && status !== 'Absent') {
+            workingHoursText = 'In Progress';
+          } else {
+            workingHoursText = workingMinutes > 0 ? formatWorkingDurationText(workingMinutes, 0) : '-';
+          }
+          remarks =
+            (rec.notes && rec.notes.trim()) ||
+            (isCorrected
+              ? 'Corrected by Admin'
+              : status === 'Late' && lateMinutes > 0
+              ? `Late by ${lateDuration}`
+              : '-');
+        } else if (holidayName) {
+          status = 'Holiday';
+          remarks = holidayName;
+        } else if (weekend) {
+          status = 'Weekend';
+          remarks = 'Weekend';
+        } else if (rec) {
+          const rawStatus = String(serialized?.status || rec.status);
+          status = rawStatus === 'Half-Day' ? 'Half Day' : rawStatus;
+          remarks = (rec.notes && rec.notes.trim()) || (status === 'Absent' ? 'No clock-in recorded' : '-');
+        } else if (dateStr > today || (dateStr === today && nowMinutes < autoAbsentMinutes)) {
+          status = 'Not Logged In';
+          remarks = 'Yet to clock in';
+        } else {
+          status = 'Absent';
+          remarks = 'No clock-in recorded';
+        }
+
+        allRangeRows.push({
+          employee: {
+            id: String(emp.id),
+            employeeId: emp.employee_code,
+            firstName,
+            lastName,
+            fullName: emp.full_name,
+            companyEmail: emp.company_email,
+            department: deptName,
+            designation: desigName,
+            photoUrl: emp.profile_picture,
+            joiningDate: emp.joining_date,
+            status: emp.employment_status,
+          },
+          date: dateStr,
+          dateFormatted: formatDateDDMMMYYYY(dateStr),
+          loginTime,
+          logoutTime,
+          workingMinutes,
+          workingHoursText,
+          lateMinutes,
+          lateDuration,
+          status,
+          remarks,
+          isCorrected,
+          isOnline,
+          hasPendingCorrection: pendingCorrectionKeys.has(`${emp.id}:${dateStr}`),
+        });
+      }
+    }
+
+    // Step 1 filter: search, department, designation (keeps summary card breakdown intact across statuses)
+    const searchLower = (filters.search || '').trim().toLowerCase();
+    const deptFilter = (filters.department || '').trim();
+    const desigFilter = (filters.designation || '').trim();
+
+    const scopedRows = allRangeRows.filter((row) => {
+      const emp = row.employee;
+      const matchesSearch =
+        !searchLower ||
+        emp.fullName.toLowerCase().includes(searchLower) ||
+        emp.employeeId.toLowerCase().includes(searchLower) ||
+        emp.companyEmail.toLowerCase().includes(searchLower) ||
+        emp.department.toLowerCase().includes(searchLower) ||
+        emp.designation.toLowerCase().includes(searchLower);
+      return (
+        matchesSearch &&
+        (!deptFilter || emp.department === deptFilter) &&
+        (!desigFilter || emp.designation === desigFilter)
+      );
+    });
+
+    // Step 2 filter: status / activeSummary / reportType
+    const summaryStatusMap: Record<string, string | null> = {
+      all: null,
+      present: 'Present',
+      late: 'Late',
+      absent: 'Absent',
+      leave: 'On Leave',
+      'half-day': 'Half Day',
+      'not-logged-in': 'Not Logged In',
+      corrections: null,
+    };
+    const activeSummary = (filters.activeSummary || 'all').trim();
+    const summaryTargetStatus = summaryStatusMap[activeSummary] || null;
+    const statusFilter = (filters.status || '').trim();
+    const reportType = (filters.reportType || 'all').trim();
+
+    let finalRows = scopedRows.filter((row) => {
+      if (statusFilter && row.status !== statusFilter) return false;
+      if (summaryTargetStatus && row.status !== summaryTargetStatus) return false;
+      if (activeSummary === 'corrections' && !row.hasPendingCorrection) return false;
+      if (reportType === 'late' && row.status !== 'Late') return false;
+      if (reportType === 'absent' && row.status !== 'Absent') return false;
+      return true;
+    });
+
+    if (reportType === 'hours') {
+      finalRows = [...finalRows].sort((a, b) => b.workingMinutes - a.workingMinutes);
+    }
+
+    const computeSummary = (targetRows: typeof allRangeRows) => {
+      const uniqueEmployees = new Set(targetRows.map((r) => r.employee.id)).size;
+      const countStatus = (s: string) => targetRows.filter((r) => r.status === s).length;
+      return {
+        totalEmployees: uniqueEmployees,
+        totalRecords: targetRows.length,
+        present: countStatus('Present'),
+        absent: countStatus('Absent'),
+        late: countStatus('Late'),
+        halfDay: countStatus('Half Day'),
+        leave: countStatus('On Leave'),
+        notLoggedIn: countStatus('Not Logged In'),
+        pendingCorrections: targetRows.filter((r) => r.hasPendingCorrection).length,
+        totalWorkingMinutes: targetRows.reduce((sum, r) => sum + r.workingMinutes, 0),
+      };
+    };
+
+    const startFmt = formatDateDDMMMYYYY(startDate);
+    const endFmt = formatDateDDMMMYYYY(endDate);
+    const formattedSpan = startDate === endDate ? startFmt : `${startFmt} to ${endFmt}`;
+    const presetLabel = (filters.dateRangeLabel || '').trim();
+    const dateRangeText = presetLabel ? `${presetLabel} (${formattedSpan})` : formattedSpan;
+
+    const departmentNames = Array.from(
+      new Set(allRangeRows.map((r) => r.employee.department))
+    ).sort();
+    const departmentBreakdown = departmentNames.map((dept) => {
+      const deptRows = allRangeRows.filter((r) => r.employee.department === dept);
+      return {
+        department: dept,
+        total: deptRows.length,
+        present: deptRows.filter((r) => r.status === 'Present').length,
+        late: deptRows.filter((r) => r.status === 'Late').length,
+        absent: deptRows.filter((r) => r.status === 'Absent').length,
+        leave: deptRows.filter((r) => r.status === 'On Leave').length,
+        halfDay: deptRows.filter((r) => r.status === 'Half Day').length,
+      };
+    });
+    const designations = Array.from(
+      new Set(allRangeRows.map((r) => r.employee.designation))
+    ).sort();
+
+    return {
+      companyName,
+      dateRange: {
+        startDate,
+        endDate,
+        label: presetLabel || (startDate === endDate ? 'Selected Date' : 'Date Range'),
+        formattedSpan,
+        dateRangeText,
+      },
+      scopeSummary: computeSummary(scopedRows),
+      filteredSummary: computeSummary(finalRows),
+      departmentBreakdown,
+      designations,
+      rows: finalRows,
+    };
+  }
+
+  public async exportAdminAttendancePdf(
+    filters: {
+      date?: string;
+      startDate?: string;
+      endDate?: string;
+      dateRangeLabel?: string;
+      department?: string;
+      designation?: string;
+      status?: string;
+      search?: string;
+      reportType?: string;
+      activeSummary?: string;
+    },
+    adminUserId?: number
+  ): Promise<{ buffer: Buffer; filename: string }> {
+    const report = await this.buildAdminAttendanceReport(filters);
+
+    let generatedBy = 'Admin';
+    if (adminUserId) {
+      const adminUser = await User.findByPk(adminUserId, {
+        include: [{ model: Employee, as: 'employee', attributes: ['full_name'] }],
+      });
+      if (adminUser) {
+        const empRel = (adminUser.toJSON() as unknown as Record<string, any>).employee;
+        if (empRel?.full_name) {
+          generatedBy = String(empRel.full_name);
+        } else if (adminUser.email) {
+          const prefix = adminUser.email.split('@')[0] || 'Admin';
+          generatedBy = prefix
+            .split(/[._-]+/)
+            .filter(Boolean)
+            .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
+            .join(' ');
+        }
+      }
+    }
+
+    const activeFilterParts: string[] = [];
+    if (filters.department) activeFilterParts.push(`Department: ${filters.department}`);
+    if (filters.designation) activeFilterParts.push(`Designation: ${filters.designation}`);
+    if (filters.status) activeFilterParts.push(`Status: ${filters.status}`);
+    if (filters.search) activeFilterParts.push(`Search: "${filters.search}"`);
+    if (
+      filters.reportType &&
+      !['all', 'daily', 'weekly', 'monthly'].includes(filters.reportType)
+    ) {
+      activeFilterParts.push(`View: ${filters.reportType}`);
+    }
+
+    const pdfRows: AttendancePdfRow[] = report.rows.map((r) => ({
+      employeeCode: r.employee.employeeId,
+      employeeName: r.employee.fullName,
+      department: r.employee.department,
+      designation: r.employee.designation,
+      attendanceDate: r.dateFormatted,
+      checkInTime: r.loginTime || '-',
+      checkOutTime: r.logoutTime || '-',
+      workingHours: r.workingHoursText || '-',
+      status: r.status,
+      lateMinutes: r.lateMinutes,
+      remarks: r.remarks || '-',
+    }));
+
+    const buffer = await generateAttendancePdfBuffer({
+      companyName: report.companyName,
+      reportTitle: 'Attendance Report',
+      dateRangeText: report.dateRange.dateRangeText,
+      generatedDateTime: formatGeneratedDateTime(new Date()),
+      generatedBy,
+      activeFilterNote: activeFilterParts.length
+        ? `Active Filters -> ${activeFilterParts.join('  |  ')}`
+        : undefined,
+      summary: {
+        totalEmployees: report.filteredSummary.totalEmployees,
+        present: report.filteredSummary.present,
+        absent: report.filteredSummary.absent,
+        late: report.filteredSummary.late,
+        halfDay: report.filteredSummary.halfDay,
+        leave: report.filteredSummary.leave,
+      },
+      rows: pdfRows,
+    });
+
+    const safeRange =
+      report.dateRange.startDate === report.dateRange.endDate
+        ? report.dateRange.startDate
+        : `${report.dateRange.startDate}_to_${report.dateRange.endDate}`;
+
+    return {
+      buffer,
+      filename: `attendance-report-${safeRange}.pdf`,
+    };
   }
 }
 

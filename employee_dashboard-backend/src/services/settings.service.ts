@@ -1,6 +1,7 @@
 import { Setting, PerformanceReview, Employee, Department, Attendance, LeaveRequest, Task } from '../models';
 import { AppError } from '../utils/appError.util';
 import { getTodayDateString } from '../utils/dateUtils.util';
+import emitHrmsSync from '../utils/syncEmitter.util';
 
 export class SettingsService {
   public async getAllSettings() {
@@ -22,6 +23,7 @@ export class SettingsService {
       setting.value = String(item.value);
       await setting.save();
     }
+    emitHrmsSync('all', 'SETTINGS_UPDATED', { count: items.length });
     return this.getAllSettings();
   }
 
@@ -40,7 +42,7 @@ export class SettingsService {
     if (!dto.employee_id || !dto.review_period || dto.rating === undefined) {
       throw new AppError('Employee, review period, and rating are required.', 400);
     }
-    return PerformanceReview.create({
+    const created = await PerformanceReview.create({
       employee_id: dto.employee_id,
       reviewer_id: reviewerId,
       review_period: dto.review_period,
@@ -52,6 +54,15 @@ export class SettingsService {
       status: 'Completed',
       review_date: getTodayDateString(),
     });
+    emitHrmsSync('all', 'PERFORMANCE_CREATED', { reviewId: created.id, employeeId: dto.employee_id });
+    return created;
+  }
+
+  public async deletePerformanceReview(id: number) {
+    const deleted = await PerformanceReview.destroy({ where: { id } });
+    if (!deleted) throw new AppError('Performance review not found.', 404);
+    emitHrmsSync('all', 'PERFORMANCE_DELETED', { reviewId: id });
+    return { deleted: true };
   }
 
   public async getMyPerformanceReviews(employeeId: number) {
@@ -63,11 +74,13 @@ export class SettingsService {
 
   public async getReportsSummary() {
     const [employees, attendance, leaves, tasks, departments] = await Promise.all([
-      Employee.count(),
+      Employee.count({ where: { is_deleted: false } }),
       Attendance.findAll(),
       LeaveRequest.findAll(),
       Task.findAll(),
-      Department.findAll({ include: [{ model: Employee, as: 'employees', attributes: ['id'] }] }),
+      Department.findAll({
+        include: [{ model: Employee, as: 'employees', where: { is_deleted: false }, required: false, attributes: ['id'] }],
+      }),
     ]);
 
     return {

@@ -5,17 +5,28 @@ import eventBus from './eventBus.service';
 
 class SocketService {
   private socket: Socket | null = null;
+  private hasConnectedOnce = false;
 
   public connect(): void {
     const token = getStoredToken();
     if (!token || this.socket?.connected) return;
 
+    this.hasConnectedOnce = false;
     this.socket = io(envConfig.socketUrl, {
       auth: { token },
       withCredentials: true,
       transports: ['websocket', 'polling'],
       reconnection: true,
-      reconnectionAttempts: 5,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 1000,
+      reconnectionDelayMax: 5000,
+    });
+
+    this.socket.on('connect', () => {
+      if (this.hasConnectedOnce) {
+        eventBus.emit('hrms:sync', { module: 'all', action: 'SOCKET_RECONNECT' });
+      }
+      this.hasConnectedOnce = true;
     });
 
     this.socket.on('hrms:sync', (payload) => {

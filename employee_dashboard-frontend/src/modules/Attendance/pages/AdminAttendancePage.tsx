@@ -19,11 +19,16 @@ import {
 import AttendanceMetricWidget from '../components/AttendanceMetricWidget';
 import AttendanceStatsCard from '../components/AttendanceStatsCard';
 import AttendanceTable from '../components/AttendanceTable';
-import { OFFICE_POLICY } from '../constants/attendance.constants';
-import { useAttendance } from '../hooks/useAttendance';
+import {
+  ATTENDANCE_DEPARTMENTS,
+  OFFICE_POLICY,
+} from '../constants/attendance.constants';
+import { useAdminAttendanceReport } from '../hooks/useAttendance';
 import { attendanceService } from '../services/attendance.service';
 import { apiClient, extractApiError } from '../../../api/apiClient';
+import { downloadAdminAttendancePdf } from '../../../services/exportPdf.service';
 import {
+  formatDateDDMMMYYYY,
   formatDateDisplay,
   formatLateDuration,
   formatTime12Hour,
@@ -39,12 +44,69 @@ import {
 } from '../types/attendance.types';
 import employeeService from '../../Employee/services/employee.service';
 
-type DateScope = 'day' | 'week' | 'month' | 'year';
+type DatePreset = 'today' | 'yesterday' | 'week' | 'month' | 'last-month' | 'custom' | 'year' | 'date';
 type DrawerMode = 'details' | 'history';
 
-const todayString = (): string => {
-  const date = new Date();
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+const toISODate = (date: Date): string =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+
+const todayString = (): string => toISODate(new Date());
+
+const resolvePresetBounds = (
+  preset: DatePreset,
+  anchorDate: string,
+  customStart: string,
+  customEnd: string
+): { startDate: string; endDate: string; label: string } => {
+  const today = new Date();
+  today.setHours(12, 0, 0, 0);
+
+  if (preset === 'today') {
+    const d = toISODate(today);
+    return { startDate: d, endDate: d, label: 'Today' };
+  }
+  if (preset === 'yesterday') {
+    const y = new Date(today);
+    y.setDate(today.getDate() - 1);
+    const d = toISODate(y);
+    return { startDate: d, endDate: d, label: 'Yesterday' };
+  }
+  if (preset === 'week') {
+    const offset = (today.getDay() + 6) % 7;
+    const start = new Date(today);
+    start.setDate(today.getDate() - offset);
+    const end = new Date(start);
+    end.setDate(start.getDate() + 6);
+    return { startDate: toISODate(start), endDate: toISODate(end), label: 'This Week' };
+  }
+  if (preset === 'month') {
+    const start = new Date(today.getFullYear(), today.getMonth(), 1, 12);
+    const end = new Date(today.getFullYear(), today.getMonth() + 1, 0, 12);
+    return { startDate: toISODate(start), endDate: toISODate(end), label: 'This Month' };
+  }
+  if (preset === 'last-month') {
+    const start = new Date(today.getFullYear(), today.getMonth() - 1, 1, 12);
+    const end = new Date(today.getFullYear(), today.getMonth(), 0, 12);
+    return { startDate: toISODate(start), endDate: toISODate(end), label: 'Last Month' };
+  }
+  if (preset === 'year') {
+    const start = new Date(today.getFullYear(), 0, 1, 12);
+    const end = new Date(today.getFullYear(), 11, 31, 12);
+    return { startDate: toISODate(start), endDate: toISODate(end), label: 'This Year' };
+  }
+  if (preset === 'custom') {
+    const s = customStart || anchorDate || toISODate(today);
+    const e = customEnd || s;
+    return s <= e
+      ? { startDate: s, endDate: e, label: 'Custom' }
+      : { startDate: e, endDate: s, label: 'Custom' };
+  }
+  const cleanDate = anchorDate || toISODate(today);
+  return {
+    startDate: cleanDate,
+    endDate: cleanDate,
+    label: cleanDate === toISODate(today) ? 'Today' : 'Selected Date',
+  };
 };
 
 const getMonthDates = (month: string): string[] => {
@@ -55,47 +117,8 @@ const getMonthDates = (month: string): string[] => {
   );
 };
 
-const getDateRange = (date: string, scope: DateScope): string[] => {
-  const anchor = new Date(`${date}T12:00:00`);
-  let start = new Date(anchor);
-  let end = new Date(anchor);
-
-  if (scope === 'week') {
-    const offset = (anchor.getDay() + 6) % 7;
-    start.setDate(anchor.getDate() - offset);
-    end.setDate(start.getDate() + 6);
-  } else if (scope === 'month') {
-    start = new Date(anchor.getFullYear(), anchor.getMonth(), 1, 12);
-    end = new Date(anchor.getFullYear(), anchor.getMonth() + 1, 0, 12);
-  } else if (scope === 'year') {
-    start = new Date(anchor.getFullYear(), 0, 1, 12);
-    end = new Date(anchor.getFullYear(), 11, 31, 12);
-  }
-
-  const today = new Date();
-  today.setHours(12, 0, 0, 0);
-  if (end > today) end = today;
-
-  const result: string[] = [];
-  for (const cursor = new Date(start); cursor <= end; cursor.setDate(cursor.getDate() + 1)) {
-    result.push(
-      `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}-${String(cursor.getDate()).padStart(2, '0')}`
-    );
-  }
-  return result;
-};
-
 const percentOf = (count: number, total: number): number =>
-  total === 0 ? 0 : Math.round((count / total) * 100);
-
-const summaryStatus: Partial<Record<AttendanceSummaryFilter, AttendanceStatus>> = {
-  present: 'Present',
-  late: 'Late',
-  absent: 'Absent',
-  leave: 'On Leave',
-  'half-day': 'Half Day',
-  'not-logged-in': 'Not Logged In',
-};
+  total === 0 ? 0 : Math.min(100, Math.round((count / total) * 100));
 
 interface AttendanceDrawerProps {
   row: AttendanceRow;
@@ -302,7 +325,9 @@ const CorrectionModal: React.FC<CorrectionModalProps> = ({ row, onClose, onSave 
 
 export const AdminAttendancePage: React.FC = () => {
   const [selectedDate, setSelectedDate] = useState(todayString);
-  const [dateScope, setDateScope] = useState<DateScope>('day');
+  const [datePreset, setDatePreset] = useState<DatePreset>('today');
+  const [customStartDate, setCustomStartDate] = useState(todayString);
+  const [customEndDate, setCustomEndDate] = useState(todayString);
   const [activeSummary, setActiveSummary] = useState<AttendanceSummaryFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [departmentFilter, setDepartmentFilter] = useState('');
@@ -311,11 +336,39 @@ export const AdminAttendancePage: React.FC = () => {
   const [selectedDrawer, setSelectedDrawer] = useState<{ row: AttendanceRow; mode: DrawerMode } | null>(null);
   const [correctionRow, setCorrectionRow] = useState<AttendanceRow | null>(null);
   const [notice, setNotice] = useState('');
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [reportType, setReportType] = useState('daily');
-  const dateRange = useMemo(() => getDateRange(selectedDate, dateScope), [selectedDate, dateScope]);
-  const rangeStart = dateScope === 'day' ? undefined : dateRange[0];
-  const rangeEnd = dateScope === 'day' ? undefined : dateRange[dateRange.length - 1];
-  const { rows, correctionRequests } = useAttendance(selectedDate, rangeStart, rangeEnd);
+
+  const resolvedBounds = useMemo(
+    () => resolvePresetBounds(datePreset, selectedDate, customStartDate, customEndDate),
+    [customEndDate, customStartDate, datePreset, selectedDate]
+  );
+
+  const dateRangeDisplay = useMemo(() => {
+    const startFmt = formatDateDDMMMYYYY(resolvedBounds.startDate);
+    const endFmt = formatDateDDMMMYYYY(resolvedBounds.endDate);
+    const span =
+      resolvedBounds.startDate === resolvedBounds.endDate ? startFmt : `${startFmt} to ${endFmt}`;
+    return `${resolvedBounds.label} (${span})`;
+  }, [resolvedBounds]);
+
+  const {
+    report,
+    rows: reportRows,
+    correctionRequests,
+    loading,
+    refresh,
+  } = useAdminAttendanceReport({
+    startDate: resolvedBounds.startDate,
+    endDate: resolvedBounds.endDate,
+    dateRangeLabel: resolvedBounds.label,
+    department: departmentFilter,
+    designation: designationFilter,
+    status: statusFilter,
+    search: searchQuery,
+    reportType,
+    activeSummary,
+  });
 
   const pendingCorrections = useMemo(
     () => correctionRequests.filter((request) => request.status === 'Pending'),
@@ -323,97 +376,153 @@ export const AdminAttendancePage: React.FC = () => {
   );
 
   const metrics = useMemo<AttendanceSummaryMetric[]>(() => {
-    const total = rows.length;
-    const count = (status: AttendanceStatus) => rows.filter((row) => row.status === status).length;
+    const summary = report?.scopeSummary;
+    const totalEmployees = summary?.totalEmployees ?? 0;
+    const totalRecords = summary?.totalRecords ?? 0;
+    const isSingleDay = resolvedBounds.startDate === resolvedBounds.endDate;
+    const denominator = Math.max(totalRecords, totalEmployees);
+
     const definitions: Array<{
       key: AttendanceSummaryFilter;
       label: string;
       count: number;
       description: string;
     }> = [
-      { key: 'all', label: 'Total Employees', count: total, description: 'Active employee roster' },
-      { key: 'present', label: 'Present Today', count: count('Present'), description: 'Checked in on time' },
-      { key: 'late', label: 'Late Employees', count: count('Late'), description: 'Checked in after 9:45 AM' },
-      { key: 'absent', label: 'Absent Employees', count: count('Absent'), description: 'No login by 11:00 AM' },
-      { key: 'leave', label: 'Employees On Leave', count: count('On Leave'), description: 'Approved leave today' },
-      { key: 'half-day', label: 'Half Day Employees', count: count('Half Day'), description: '4h 30m – 8h 59m worked' },
-      { key: 'not-logged-in', label: 'Not Checked In', count: count('Not Logged In'), description: 'No clock-in recorded yet' },
-      { key: 'corrections', label: 'Correction Requests', count: pendingCorrections.length, description: 'Awaiting admin review' },
+      {
+        key: 'all',
+        label: 'Total Employees',
+        count: totalEmployees,
+        description: isSingleDay
+          ? 'Active employee roster'
+          : `${totalRecords} records in period`,
+      },
+      {
+        key: 'present',
+        label: isSingleDay ? 'Present' : 'Present Records',
+        count: summary?.present ?? 0,
+        description: 'Checked in on time',
+      },
+      {
+        key: 'late',
+        label: isSingleDay ? 'Late Employees' : 'Late Arrivals',
+        count: summary?.late ?? 0,
+        description: 'Checked in after 9:45 AM',
+      },
+      {
+        key: 'absent',
+        label: isSingleDay ? 'Absent Employees' : 'Absent Records',
+        count: summary?.absent ?? 0,
+        description: 'No login by 11:00 AM',
+      },
+      {
+        key: 'leave',
+        label: isSingleDay ? 'Employees On Leave' : 'Leave Records',
+        count: summary?.leave ?? 0,
+        description: 'Approved leave in range',
+      },
+      {
+        key: 'half-day',
+        label: isSingleDay ? 'Half Day Employees' : 'Half Day Records',
+        count: summary?.halfDay ?? 0,
+        description: '4h 30m – 8h 59m worked',
+      },
+      {
+        key: 'not-logged-in',
+        label: 'Not Checked In',
+        count: summary?.notLoggedIn ?? 0,
+        description: 'No clock-in recorded yet',
+      },
+      {
+        key: 'corrections',
+        label: 'Correction Requests',
+        count: pendingCorrections.length,
+        description: 'Awaiting admin review',
+      },
     ];
     return definitions.map((item) => ({
       ...item,
-      percentage: item.key === 'all' ? (total ? 100 : 0) : percentOf(item.count, total),
+      percentage:
+        item.key === 'all'
+          ? totalEmployees
+            ? 100
+            : 0
+          : percentOf(item.count, denominator),
     }));
-  }, [rows, pendingCorrections]);
+  }, [pendingCorrections.length, report?.scopeSummary, resolvedBounds.endDate, resolvedBounds.startDate]);
 
-  const rangeRows = useMemo(
-    () =>
-      dateScope === 'day'
-        ? rows
-        : dateRange.flatMap((date) => attendanceService.getAttendanceForDate(date)),
-    [dateRange, dateScope, rows]
-  );
-
-  const filteredRows = useMemo(() => {
-    const pendingKeys = new Set(pendingCorrections.map((request) => `${request.employeeKey}:${request.date}`));
-    const cardStatus = summaryStatus[activeSummary];
-    const query = searchQuery.trim().toLowerCase();
-    return rangeRows.filter((row) => {
-      const employee = row.employee;
-      const matchesSearch =
-        !query ||
-        `${employee.firstName} ${employee.lastName}`.toLowerCase().includes(query) ||
-        employee.employeeId.toLowerCase().includes(query) ||
-        employee.companyEmail.toLowerCase().includes(query) ||
-        employee.department.toLowerCase().includes(query) ||
-        employee.designation.toLowerCase().includes(query);
-      return (
-        matchesSearch &&
-        (!departmentFilter || employee.department === departmentFilter) &&
-        (!designationFilter || employee.designation === designationFilter) &&
-        (!statusFilter || row.status === statusFilter) &&
-        (!cardStatus || row.status === cardStatus) &&
-        (activeSummary !== 'corrections' || pendingKeys.has(`${employee.id}:${row.date}`))
-      );
-    });
-  }, [activeSummary, departmentFilter, designationFilter, pendingCorrections, rangeRows, searchQuery, statusFilter]);
-
-  const reportRows = useMemo(() => {
-    if (reportType === 'late') return filteredRows.filter((row) => row.status === 'Late');
-    if (reportType === 'absent') return filteredRows.filter((row) => row.status === 'Absent');
-    if (reportType === 'hours') return [...filteredRows].sort((a, b) => b.workingMinutes - a.workingMinutes);
-    return filteredRows;
-  }, [filteredRows, reportType]);
+  const departments = useMemo(() => {
+    const dynamic = report?.departmentBreakdown?.map((d) => d.department) ?? [];
+    return Array.from(new Set([...ATTENDANCE_DEPARTMENTS, ...dynamic])).sort();
+  }, [report?.departmentBreakdown]);
 
   const designations = useMemo(
-    () => Array.from(new Set(rows.map((row) => row.employee.designation))).sort(),
-    [rows]
+    () =>
+      report?.designations && report.designations.length > 0
+        ? report.designations
+        : Array.from(new Set(reportRows.map((row) => row.employee.designation))).sort(),
+    [report?.designations, reportRows]
   );
 
   const handleSelectDate = (date: string) => {
     setSelectedDate(date);
-    setDateScope('day');
+    setDatePreset(date === todayString() ? 'today' : 'date');
     setActiveSummary('all');
   };
 
-  const handleQuickFilter = (filter: 'today' | 'yesterday' | 'week' | 'month') => {
+  const handleQuickFilter = (
+    filter: 'today' | 'yesterday' | 'week' | 'month' | 'last-month' | 'custom'
+  ) => {
     const today = new Date();
-    const selected = new Date(today);
-    if (filter === 'yesterday') selected.setDate(today.getDate() - 1);
-    const date = `${selected.getFullYear()}-${String(selected.getMonth() + 1).padStart(2, '0')}-${String(selected.getDate()).padStart(2, '0')}`;
-    setSelectedDate(date);
-    setDateScope(filter === 'week' ? 'week' : filter === 'month' ? 'month' : 'day');
+    today.setHours(12, 0, 0, 0);
+    if (filter === 'yesterday') {
+      const y = new Date(today);
+      y.setDate(today.getDate() - 1);
+      setSelectedDate(toISODate(y));
+    } else {
+      setSelectedDate(toISODate(today));
+    }
+    if (filter === 'custom') {
+      if (!customStartDate) setCustomStartDate(toISODate(today));
+      if (!customEndDate) setCustomEndDate(toISODate(today));
+    }
+    setDatePreset(filter);
     setActiveSummary('all');
   };
 
   const resetFilters = () => {
+    const today = todayString();
     setSearchQuery('');
     setDepartmentFilter('');
     setDesignationFilter('');
     setStatusFilter('');
-    setDateScope('day');
-    setSelectedDate(todayString());
+    setReportType('daily');
+    setDatePreset('today');
+    setSelectedDate(today);
+    setCustomStartDate(today);
+    setCustomEndDate(today);
     setActiveSummary('all');
+  };
+
+  const handleExportPdf = async () => {
+    setExportingPdf(true);
+    try {
+      const filename = await downloadAdminAttendancePdf({
+        startDate: resolvedBounds.startDate,
+        endDate: resolvedBounds.endDate,
+        dateRangeLabel: resolvedBounds.label,
+        department: departmentFilter || undefined,
+        designation: designationFilter || undefined,
+        status: statusFilter || undefined,
+        search: searchQuery.trim() || undefined,
+        reportType: reportType || undefined,
+        activeSummary: activeSummary || 'all',
+      });
+      showNotice(`Attendance PDF exported (${filename}).`);
+    } catch (err) {
+      showNotice(extractApiError(err, 'Failed to export Attendance PDF report.'));
+    } finally {
+      setExportingPdf(false);
+    }
   };
 
   const showNotice = (message: string) => {
@@ -515,9 +624,14 @@ export const AdminAttendancePage: React.FC = () => {
         reason
       );
       await Promise.all([
-        attendanceService.syncFromBackend(selectedDate, rangeStart, rangeEnd),
+        attendanceService.syncFromBackend(
+          selectedDate,
+          resolvedBounds.startDate,
+          resolvedBounds.endDate
+        ),
         attendanceService.syncCorrectionsFromBackend(),
       ]);
+      await refresh();
 
       setCorrectionRow(null);
       setSelectedDrawer(null);
@@ -534,9 +648,14 @@ export const AdminAttendancePage: React.FC = () => {
       }
       attendanceService.approveCorrection(String(request.id));
       await Promise.all([
-        attendanceService.syncFromBackend(selectedDate, rangeStart, rangeEnd),
+        attendanceService.syncFromBackend(
+          selectedDate,
+          resolvedBounds.startDate,
+          resolvedBounds.endDate
+        ),
         attendanceService.syncCorrectionsFromBackend(),
       ]);
+      await refresh();
       showNotice('Correction approved and attendance updated in database.');
     } catch (err) {
       showNotice(extractApiError(err, 'Failed to approve correction in database.'));
@@ -585,9 +704,9 @@ export const AdminAttendancePage: React.FC = () => {
               onChange={(event) => {
                 const nextReportType = event.target.value;
                 setReportType(nextReportType);
-                if (nextReportType === 'daily') setDateScope('day');
-                else if (nextReportType === 'weekly') setDateScope('week');
-                else if (nextReportType === 'monthly') setDateScope('month');
+                if (nextReportType === 'daily') setDatePreset('today');
+                else if (nextReportType === 'weekly') setDatePreset('week');
+                else if (nextReportType === 'monthly') setDatePreset('month');
               }}
               className="bg-transparent text-xs font-semibold text-slate-800 outline-none"
             >
@@ -607,11 +726,29 @@ export const AdminAttendancePage: React.FC = () => {
           <button type="button" onClick={() => exportRows('csv')} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50">
             <span className="inline-flex items-center gap-1.5"><Download className="h-3.5 w-3.5" /> CSV</span>
           </button>
-          <button type="button" onClick={() => window.print()} className="rounded-xl bg-blue-600 px-3 py-2 text-xs font-bold text-white shadow-sm hover:bg-blue-700">
-            PDF / Print
+          <button
+            type="button"
+            onClick={handleExportPdf}
+            disabled={exportingPdf}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2 text-xs font-bold text-white shadow-sm hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <Download className="h-3.5 w-3.5" />
+            {exportingPdf ? 'Exporting PDF...' : 'Export PDF'}
           </button>
         </div>
       </header>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-blue-100 bg-blue-50/70 px-4 py-3 text-xs shadow-sm">
+        <div className="flex flex-wrap items-center gap-2 font-semibold text-slate-800">
+          <CalendarDays className="h-4 w-4 text-blue-600" />
+          <span className="text-slate-900">Attendance Report</span>
+          <span className="text-slate-400">·</span>
+          <span className="font-bold text-blue-800">Date Range: {dateRangeDisplay}</span>
+        </div>
+        <span className="text-[11px] font-medium text-slate-600">
+          {loading ? 'Refreshing live records...' : `${reportRows.length} attendance ${reportRows.length === 1 ? 'record' : 'records'} shown`}
+        </span>
+      </div>
 
       <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-8">
         {metrics.map((metric, index) => {
@@ -654,7 +791,7 @@ export const AdminAttendancePage: React.FC = () => {
             <input type="date" value={selectedDate} onChange={(event) => event.target.value && handleSelectDate(event.target.value)} aria-label="Attendance date" className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700" />
             <select value={departmentFilter} onChange={(event) => setDepartmentFilter(event.target.value)} aria-label="Department filter" className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700">
               <option value="">All Departments</option>
-              {['Software Development', 'Digital Marketing', 'Sales', 'Administration'].map((department) => <option key={department}>{department}</option>)}
+              {departments.map((department) => <option key={department}>{department}</option>)}
             </select>
             <select value={designationFilter} onChange={(event) => setDesignationFilter(event.target.value)} aria-label="Designation filter" className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700">
               <option value="">All Designations</option>
@@ -664,12 +801,33 @@ export const AdminAttendancePage: React.FC = () => {
               <option value="">All Statuses</option>
               {['Present', 'Late', 'Half Day', 'On Leave', 'Absent', 'Work From Home', 'Holiday', 'Weekend', 'Not Logged In'].map((status) => <option key={status}>{status}</option>)}
             </select>
-            <select value={dateScope} onChange={(event) => setDateScope(event.target.value as DateScope)} aria-label="Date range" className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700">
-              <option value="day">Day</option><option value="week">Week</option><option value="month">Month</option><option value="year">Year</option>
+            <select
+              value={datePreset}
+              onChange={(event) => {
+                const next = event.target.value as DatePreset;
+                if (next === 'date') {
+                  setDatePreset('date');
+                } else if (next === 'year') {
+                  setDatePreset('year');
+                } else {
+                  handleQuickFilter(next as 'today' | 'yesterday' | 'week' | 'month' | 'last-month' | 'custom');
+                }
+              }}
+              aria-label="Date range"
+              className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700"
+            >
+              <option value="today">Today</option>
+              <option value="yesterday">Yesterday</option>
+              <option value="week">This Week</option>
+              <option value="month">This Month</option>
+              <option value="last-month">Last Month</option>
+              <option value="custom">Custom Range</option>
+              <option value="year">This Year</option>
+              {datePreset === 'date' && <option value="date">Selected Date</option>}
             </select>
           </div>
           <div className="flex items-center gap-2">
-            <button type="button" onClick={() => setActiveSummary('all')} className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2 text-xs font-bold text-white hover:bg-blue-700">
+            <button type="button" onClick={() => { setActiveSummary('all'); void refresh(); }} className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2 text-xs font-bold text-white hover:bg-blue-700">
               <Filter className="h-3.5 w-3.5" /> Apply Filters
             </button>
             <button type="button" onClick={resetFilters} aria-label="Reset filters" className="rounded-xl border border-slate-200 p-2 text-slate-500 hover:bg-slate-50">
@@ -677,6 +835,31 @@ export const AdminAttendancePage: React.FC = () => {
             </button>
           </div>
         </div>
+        {datePreset === 'custom' && (
+          <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs">
+            <span className="font-semibold text-slate-700">Custom Date Range:</span>
+            <label className="flex items-center gap-2 text-slate-600">
+              From
+              <input
+                type="date"
+                value={customStartDate}
+                onChange={(event) => event.target.value && setCustomStartDate(event.target.value)}
+                aria-label="Custom start date"
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+              />
+            </label>
+            <label className="flex items-center gap-2 text-slate-600">
+              To
+              <input
+                type="date"
+                value={customEndDate}
+                onChange={(event) => event.target.value && setCustomEndDate(event.target.value)}
+                aria-label="Custom end date"
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+              />
+            </label>
+          </div>
+        )}
         <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
           <span className="mr-1 text-[10px] font-bold uppercase tracking-wide text-slate-400">Quick filters</span>
           {[
@@ -684,19 +867,38 @@ export const AdminAttendancePage: React.FC = () => {
             ['Yesterday', 'yesterday'],
             ['This Week', 'week'],
             ['This Month', 'month'],
-          ].map(([label, key]) => (
-            <button key={key} type="button" onClick={() => handleQuickFilter(key as 'today' | 'yesterday' | 'week' | 'month')} className="rounded-full border border-slate-200 px-3 py-1 text-[10px] font-semibold text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700">
-              {label}
-            </button>
-          ))}
-          <span className="ml-auto text-[10px] text-slate-400">
-            {dateScope === 'day' ? selectedDate : `${dateScope[0].toUpperCase()}${dateScope.slice(1)} view · ${dateRange[0]} – ${dateRange[dateRange.length - 1]}`}
+            ['Last Month', 'last-month'],
+            ['Custom Date', 'custom'],
+          ].map(([label, key]) => {
+            const active = datePreset === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() =>
+                  handleQuickFilter(
+                    key as 'today' | 'yesterday' | 'week' | 'month' | 'last-month' | 'custom'
+                  )
+                }
+                className={`rounded-full border px-3 py-1 text-[10px] font-semibold transition ${
+                  active
+                    ? 'border-blue-600 bg-blue-600 text-white'
+                    : 'border-slate-200 text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+          <span className="ml-auto text-[10px] font-medium text-slate-500">
+            Date Range: {dateRangeDisplay}
           </span>
         </div>
       </section>
 
       <AttendanceMetricWidget
-        rows={rows}
+        rows={reportRows}
+        departmentBreakdown={report?.departmentBreakdown}
         activeDepartment={departmentFilter}
         onSelectDepartment={setDepartmentFilter}
       />
@@ -738,7 +940,7 @@ export const AdminAttendancePage: React.FC = () => {
           <div>
             <h2 className="text-sm font-bold text-slate-900">Attendance Register</h2>
             <p className="mt-0.5 text-[11px] text-slate-500">
-              {filteredRows.length} records · refreshed every {OFFICE_POLICY.liveRefreshMilliseconds / 1000}s
+              {reportRows.length} records · refreshed every {OFFICE_POLICY.liveRefreshMilliseconds / 1000}s
             </p>
           </div>
           <div className="flex items-center gap-2 text-[10px] text-slate-500">
@@ -748,7 +950,7 @@ export const AdminAttendancePage: React.FC = () => {
           </div>
         </div>
         <AttendanceTable
-          rows={filteredRows}
+          rows={reportRows}
           onViewDetails={(row) => setSelectedDrawer({ row, mode: 'details' })}
           onCorrect={(row) => setCorrectionRow(row)}
           onViewHistory={(row) => setSelectedDrawer({ row, mode: 'history' })}

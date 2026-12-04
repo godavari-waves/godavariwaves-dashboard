@@ -1,31 +1,36 @@
 import React from 'react';
 import { Building2 } from 'lucide-react';
 import { ATTENDANCE_DEPARTMENTS } from '../constants/attendance.constants';
-import { AttendanceRow } from '../types/attendance.types';
+import { AttendanceRow, DepartmentBreakdownItem } from '../types/attendance.types';
 
 interface AttendanceMetricWidgetProps {
   rows: AttendanceRow[];
+  departmentBreakdown?: DepartmentBreakdownItem[];
   activeDepartment: string;
   onSelectDepartment: (department: string) => void;
 }
 
 export const AttendanceMetricWidget: React.FC<AttendanceMetricWidgetProps> = ({
   rows,
+  departmentBreakdown,
   activeDepartment,
   onSelectDepartment,
 }) => {
-  const departments = ATTENDANCE_DEPARTMENTS.map((department) => {
-    const departmentRows = rows.filter((row) => row.employee.department === department);
-    return {
-      department,
-      total: departmentRows.length,
-      present: departmentRows.filter((row) => row.status === 'Present').length,
-      late: departmentRows.filter((row) => row.status === 'Late').length,
-      absent: departmentRows.filter((row) => row.status === 'Absent').length,
-      leave: departmentRows.filter((row) => row.status === 'On Leave').length,
-      halfDay: departmentRows.filter((row) => row.status === 'Half Day').length,
-    };
-  });
+  const departments =
+    departmentBreakdown && departmentBreakdown.length > 0
+      ? departmentBreakdown
+      : ATTENDANCE_DEPARTMENTS.map((department) => {
+          const departmentRows = rows.filter((row) => row.employee.department === department);
+          return {
+            department,
+            total: departmentRows.length,
+            present: departmentRows.filter((row) => row.status === 'Present').length,
+            late: departmentRows.filter((row) => row.status === 'Late').length,
+            absent: departmentRows.filter((row) => row.status === 'Absent').length,
+            leave: departmentRows.filter((row) => row.status === 'On Leave').length,
+            halfDay: departmentRows.filter((row) => row.status === 'Half Day').length,
+          };
+        });
 
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">

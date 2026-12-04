@@ -54,11 +54,11 @@ class EmployeeService {
   }
 
   public getEmployees(): Employee[] {
-    return this.employees.filter((e) => !e.isDeleted);
+    return this.employees;
   }
 
   public getEmployeeById(id: string): Employee | undefined {
-    return this.employees.find((e) => e.id === id && !e.isDeleted);
+    return this.employees.find((e) => e.id === id);
   }
 
   public createEmployee(
@@ -391,6 +391,10 @@ class EmployeeService {
 
   public async softDeleteEmployeeOnBackend(id: number) {
     return hrmsApi.softDeleteEmployee(id);
+  }
+
+  public async restoreEmployeeOnBackend(id: number) {
+    return hrmsApi.restoreEmployee(id);
   }
 
   public async bulkActionOnBackend(

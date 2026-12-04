@@ -3,6 +3,7 @@ import { Announcement, Department, Employee } from '../models';
 import { AppError } from '../utils/appError.util';
 import notificationService from './notification.service';
 import auditLogService from './auditLog.service';
+import emitHrmsSync from '../utils/syncEmitter.util';
 
 export class AnnouncementService {
   private parseReadIds(raw?: string | null): number[] {
@@ -99,7 +100,7 @@ export class AnnouncementService {
     });
 
     if (status === 'Published') {
-      const empWhere: Record<string, unknown> = { employment_status: 'Active' };
+      const empWhere: Record<string, unknown> = { employment_status: 'Active', is_deleted: false };
       if (ann.target_audience === 'Department' && ann.department_id) {
         empWhere.department_id = ann.department_id;
       }
@@ -126,6 +127,7 @@ export class AnnouncementService {
       newValues: { title: ann.title, status: ann.status, target: ann.target_audience },
     });
 
+    emitHrmsSync('all', 'ANNOUNCEMENT_CREATED', { announcementId: ann.id });
     return ann;
   }
 
@@ -145,6 +147,7 @@ export class AnnouncementService {
       entityId: ann.id,
     });
 
+    emitHrmsSync('all', 'ANNOUNCEMENT_UPDATED', { announcementId: ann.id });
     return ann;
   }
 
@@ -157,6 +160,7 @@ export class AnnouncementService {
       entityType: 'Announcement',
       entityId: id,
     });
+    emitHrmsSync('all', 'ANNOUNCEMENT_DELETED', { announcementId: id });
     return { deleted: true };
   }
 }

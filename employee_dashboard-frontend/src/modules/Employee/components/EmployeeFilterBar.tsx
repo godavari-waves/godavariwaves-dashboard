@@ -183,6 +183,7 @@ export const EmployeeFilterBar: React.FC<EmployeeFilterBarProps> = ({
               <option value="">All Statuses</option>
               <option value="Active">Active</option>
               <option value="Inactive">Inactive</option>
+              <option value="Deleted">Deleted</option>
             </select>
           </div>
 

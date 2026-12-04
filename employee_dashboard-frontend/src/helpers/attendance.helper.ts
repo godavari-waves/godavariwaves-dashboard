@@ -131,6 +131,15 @@ export const formatDateDisplay = (dateStr?: string | null): string => {
 };
 
 /**
+ * Format YYYY-MM-DD as "03-Dec-2026" for Attendance Report headers, table cells, and PDF exports.
+ */
+export const formatDateDDMMMYYYY = (dateStr?: string | null): string => {
+  const display = formatDateDisplay(dateStr);
+  if (!display || display === '—') return '—';
+  return display.includes('-') ? display : display.replace(/\s+/g, '-');
+};
+
+/**
  * Format working duration consistently in Hours and Minutes:
  * - 545 -> "9 Hours 05 Minutes"
  * - 540 -> "9 Hours 00 Minutes"

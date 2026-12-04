@@ -20,6 +20,7 @@ router.get('/', departmentController.listDepartments);
 router.get('/:id', departmentController.getDepartment);
 router.post('/', requireAdmin, departmentController.createDepartment);
 router.put('/:id', requireAdmin, departmentController.updateDepartment);
+router.delete('/:id', requireAdmin, departmentController.deleteDepartment);
 router.post('/:id/team-leads', requireAdmin, departmentController.assignTeamLead);
 router.delete('/:id/team-leads/:employeeId', requireAdmin, departmentController.removeTeamLead);
 

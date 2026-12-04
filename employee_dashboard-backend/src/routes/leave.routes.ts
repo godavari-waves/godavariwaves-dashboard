@@ -37,6 +37,7 @@ router.patch('/:id/approve', requireAdmin, leaveController.approveLeave);
 router.patch('/:id/reject', requireAdmin, leaveController.rejectLeave);
 router.patch('/:id/revoke', requireAdmin, leaveController.revokeLeave);
 router.post('/types', requireAdmin, leaveController.upsertLeaveType);
+router.delete('/types/:id', requireAdmin, leaveController.deleteLeaveType);
 router.put('/balances', requireAdmin, leaveController.adminUpdateBalance);
 
 export default router;

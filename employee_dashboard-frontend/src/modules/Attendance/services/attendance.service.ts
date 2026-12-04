@@ -3,6 +3,7 @@ import leaveService from '../../LeaveManagement/services/leave.service';
 import notificationService from '../../Notifications/services/notification.service';
 import { Employee } from '../../Employee/types/employee.types';
 import {
+  AdminAttendanceReportResponse,
   AttendanceCorrectionRequest,
   AttendanceRecord,
   AttendanceRow,
@@ -107,12 +108,27 @@ class AttendanceService {
     this.listeners.forEach((listener) => listener());
   }
 
+  public async fetchAdminReport(filters: {
+    startDate: string;
+    endDate: string;
+    dateRangeLabel?: string;
+    department?: string;
+    designation?: string;
+    status?: string;
+    search?: string;
+    reportType?: string;
+    activeSummary?: string;
+  }): Promise<AdminAttendanceReportResponse> {
+    const res = await apiClient.get('/attendance/admin/report', { params: filters });
+    return res.data.data as AdminAttendanceReportResponse;
+  }
+
   /**
    * Sync attendance records from live backend MySQL database (via Express /api/v1/attendance/admin/all)
    */
   public async syncFromBackend(date?: string, startDate?: string, endDate?: string): Promise<void> {
     try {
-      const params: Record<string, string> = { limit: '500' };
+      const params: Record<string, string> = { limit: '2000' };
       if (startDate && endDate) {
         params.startDate = startDate;
         params.endDate = endDate;

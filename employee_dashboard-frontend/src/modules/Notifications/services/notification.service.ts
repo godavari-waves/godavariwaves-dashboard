@@ -159,6 +159,10 @@ class NotificationService {
       this.saveToStorage();
       this.notifyListeners();
     }
+    if (String(id).startsWith('srv-') && getStoredToken()) {
+      const numericId = String(id).slice(4);
+      void apiClient.patch(`/notifications/${numericId}/read`).catch(() => {});
+    }
   }
 
   public markAsUnread(id: string): void {
@@ -174,6 +178,9 @@ class NotificationService {
     this.notifications = this.notifications.map((n) => ({ ...n, isRead: true }));
     this.saveToStorage();
     this.notifyListeners();
+    if (getStoredToken()) {
+      void apiClient.patch('/notifications/read-all').catch(() => {});
+    }
   }
 
   public deleteNotification(id: string): void {
@@ -225,8 +232,7 @@ class NotificationService {
           actionUrl: r.link_url || undefined,
         };
       });
-      const localOnly = this.notifications.filter((n) => !String(n.id).startsWith('srv-'));
-      this.notifications = [...mapped, ...localOnly].slice(0, 50);
+      this.notifications = mapped.slice(0, 50);
       this.saveToStorage();
       this.notifyListeners();
     } catch {

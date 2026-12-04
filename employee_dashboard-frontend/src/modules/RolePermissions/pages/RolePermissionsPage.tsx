@@ -4,7 +4,7 @@
  * Focused permission matrix with activity and audit history.
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useCallback } from 'react';
 import { Download } from 'lucide-react';
 import {
   RoleItem,
@@ -12,6 +12,9 @@ import {
   RoleSummaryMetrics,
 } from '../types/rolePermissions.types';
 import { rolePermissionsService } from '../services/rolePermissions.service';
+import employeeService from '../../Employee/services/employee.service';
+import { useLiveSync } from '../../../hooks/useLiveSync';
+import { useAuth } from '../../../context/AuthContext';
 import RoleSummaryCards from '../components/RoleSummaryCards';
 import PermissionMatrix from '../components/PermissionMatrix';
 import PermissionConfirmationModal from '../components/PermissionConfirmationModal';
@@ -23,6 +26,8 @@ import {
 import { extractApiError } from '../../../api/apiClient';
 
 export const RolePermissionsPage: React.FC = () => {
+  const { user } = useAuth();
+  const adminDisplayName = user?.employee?.fullName || user?.email || 'Administrator';
   // State
   const [roles, setRoles] = useState<RoleItem[]>([]);
   const [metrics, setMetrics] = useState<RoleSummaryMetrics>({
@@ -59,15 +64,21 @@ export const RolePermissionsPage: React.FC = () => {
   };
 
   // Load Data
-  const loadData = () => {
+  const loadData = useCallback(() => {
     const fetchedRoles = rolePermissionsService.getRoles();
     setRoles(fetchedRoles);
     setMetrics(rolePermissionsService.getSummaryMetrics());
-  };
-
-  useEffect(() => {
-    loadData();
   }, []);
+
+  const syncRoleData = useCallback(async () => {
+    await Promise.all([
+      employeeService.syncFromBackend().catch(() => {}),
+      rolePermissionsService.syncAuditLogsFromBackend().catch(() => {}),
+    ]);
+    loadData();
+  }, [loadData]);
+
+  useLiveSync(syncRoleData);
 
   // Request Save from the permission matrix
   const handleRequestSavePermissions = (newPermissions: RolePermissionsMap) => {
@@ -89,7 +100,7 @@ export const RolePermissionsPage: React.FC = () => {
         return;
       }
       await rolePermissionsService.updatePermissionsOnBackend(empRole.id, pendingPermissionsToSave);
-      rolePermissionsService.updateEmployeePermissions(pendingPermissionsToSave, 'Admin User');
+      rolePermissionsService.updateEmployeePermissions(pendingPermissionsToSave, adminDisplayName);
       loadData();
       setIsConfirmationOpen(false);
       setPendingPermissionsToSave(null);
@@ -101,7 +112,7 @@ export const RolePermissionsPage: React.FC = () => {
 
   // Reset to Defaults
   const handleResetEmployeePermissions = () => {
-    rolePermissionsService.resetEmployeePermissions('Admin User');
+    rolePermissionsService.resetEmployeePermissions(adminDisplayName);
     loadData();
     showToast('Permissions Reset', 'Employee permissions restored to system standard defaults.', 'info');
   };

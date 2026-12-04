@@ -4,6 +4,8 @@ import { clearDemoAdminSession } from '../../modules/Authentication/services/aut
 import { useAuth } from '../../context/AuthContext';
 import AdminHeader from './AdminHeader';
 import AdminSidebar from './AdminSidebar';
+import designationService from '../../modules/Employee/services/designation.service';
+import { departmentService } from '../../modules/Departments/services/department.service';
 
 interface AdminLayoutProps {
   children: ReactNode;
@@ -22,6 +24,15 @@ function AdminLayout({ children }: AdminLayoutProps) {
       setDashboardNavigation(locationState.activeNavigation);
     }
   }, [location.pathname, locationState?.activeNavigation]);
+
+  useEffect(() => {
+    const syncSharedCatalog = () => {
+      void designationService.syncFromBackend().catch(() => {});
+      void departmentService.syncFromBackend().catch(() => {});
+    };
+    window.addEventListener('gw:hrms-sync', syncSharedCatalog);
+    return () => window.removeEventListener('gw:hrms-sync', syncSharedCatalog);
+  }, []);
 
   const activeNavigation = location.pathname === '/admin/work-updates'
     ? 'Task Updates'

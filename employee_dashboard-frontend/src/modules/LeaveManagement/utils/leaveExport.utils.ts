@@ -5,6 +5,8 @@
 
 import { LeaveRequest } from '../types/leave.types';
 import leaveService from '../services/leave.service';
+import { formatDateDDMMMYYYY } from '../../../helpers/attendance.helper';
+import { downloadCorporatePdf } from '../../../services/exportPdf.service';
 
 const getLeaveBalanceExportText = (r: LeaveRequest): { used: string; remaining: string } => {
   if (r.monthlySummary) {
@@ -94,236 +96,58 @@ export const exportLeaveToExcel = (
   URL.revokeObjectURL(url);
 };
 
-export const exportLeaveToPDF = (
+export const exportLeaveToPDF = async (
   reportTitle: string,
   requests: LeaveRequest[]
-): void => {
-  const printWindow = window.open('', '_blank');
-  if (!printWindow) {
-    alert('Please allow popups to generate the printable PDF report.');
-    return;
-  }
-
-  const dateStr = new Date().toLocaleDateString('en-IN', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  });
-
-  const totalDays = requests.reduce((sum, r) => sum + r.totalDays, 0);
+): Promise<void> => {
+  const totalDays = requests.reduce((sum, r) => sum + Number(r.totalDays || 0), 0);
   const approvedCount = requests.filter((r) => r.status === 'Approved').length;
   const pendingCount = requests.filter((r) => r.status === 'Pending').length;
   const rejectedCount = requests.filter((r) => r.status === 'Rejected').length;
+  const today = new Date().toISOString().slice(0, 10);
 
-  const html = `
-    <!DOCTYPE html>
-    <html>
-      <head>
-        <title>${reportTitle} - Godavari Wave Technologies</title>
-        <style>
-          body {
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-            margin: 0;
-            padding: 24px;
-            color: #1e293b;
-            background: #ffffff;
-          }
-          .header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            border-bottom: 2px solid #1E3A8A;
-            padding-bottom: 12px;
-            margin-bottom: 20px;
-          }
-          .logo {
-            font-size: 20px;
-            font-weight: 800;
-            color: #1E3A8A;
-            letter-spacing: -0.5px;
-          }
-          .logo span {
-            color: #2563EB;
-          }
-          .title {
-            font-size: 16px;
-            font-weight: 700;
-            color: #0f172a;
-          }
-          .meta {
-            font-size: 11px;
-            color: #64748b;
-          }
-          .summary-bar {
-            display: flex;
-            gap: 16px;
-            background: #f8fafc;
-            border: 1px solid #e2e8f0;
-            border-radius: 8px;
-            padding: 12px 16px;
-            margin-bottom: 20px;
-          }
-          .summary-item {
-            flex: 1;
-          }
-          .summary-label {
-            font-size: 10px;
-            font-weight: 700;
-            color: #64748b;
-            text-transform: uppercase;
-          }
-          .summary-val {
-            font-size: 16px;
-            font-weight: 800;
-            color: #0f172a;
-            margin-top: 2px;
-          }
-          table {
-            width: 100%;
-            border-collapse: collapse;
-            font-size: 11px;
-          }
-          th {
-            background-color: #f1f5f9;
-            color: #475569;
-            font-weight: 700;
-            text-align: left;
-            padding: 8px 10px;
-            border-bottom: 1px solid #cbd5e1;
-            text-transform: uppercase;
-            font-size: 9px;
-          }
-          td {
-            padding: 8px 10px;
-            border-bottom: 1px solid #e2e8f0;
-          }
-          tr:nth-child(even) {
-            background-color: #fafafa;
-          }
-          .badge {
-            display: inline-block;
-            padding: 2px 6px;
-            border-radius: 4px;
-            font-weight: 700;
-            font-size: 9px;
-          }
-          .badge-approved { background: #dcfce7; color: #15803d; }
-          .badge-pending { background: #fef3c7; color: #b45309; }
-          .badge-rejected { background: #ffe4e6; color: #be123c; }
-          .footer {
-            margin-top: 32px;
-            padding-top: 12px;
-            border-top: 1px solid #e2e8f0;
-            display: flex;
-            justify-content: space-between;
-            font-size: 10px;
-            color: #94a3b8;
-          }
-          @media print {
-            body { padding: 0; }
-            button { display: none; }
-          }
-        </style>
-      </head>
-      <body>
-        <div class="header">
-          <div>
-            <div class="logo">Godavari Wave <span>Technologies</span></div>
-            <div class="meta">Enterprise Employee Management System</div>
-          </div>
-          <div style="text-align: right;">
-            <div class="title">${reportTitle}</div>
-            <div class="meta">Generated: ${dateStr} by Admin User</div>
-          </div>
-        </div>
-
-        <div class="summary-bar">
-          <div class="summary-item">
-            <div class="summary-label">Total Records</div>
-            <div class="summary-val">${requests.length}</div>
-          </div>
-          <div class="summary-item">
-            <div class="summary-label">Total Leave Days</div>
-            <div class="summary-val">${totalDays}d</div>
-          </div>
-          <div class="summary-item">
-            <div class="summary-label">Approved</div>
-            <div class="summary-val" style="color: #16a34a;">${approvedCount}</div>
-          </div>
-          <div class="summary-item">
-            <div class="summary-label">Pending</div>
-            <div class="summary-val" style="color: #d97706;">${pendingCount}</div>
-          </div>
-          <div class="summary-item">
-            <div class="summary-label">Rejected</div>
-            <div class="summary-val" style="color: #dc2626;">${rejectedCount}</div>
-          </div>
-        </div>
-
-        <table>
-          <thead>
-            <tr>
-              <th>ID</th>
-              <th>Employee Name</th>
-              <th>Department</th>
-              <th>Designation</th>
-              <th>Leave Type</th>
-              <th>Dates</th>
-              <th>Days</th>
-              <th>Used</th>
-              <th>Remaining</th>
-              <th>Status</th>
-              <th>Approved/Rejected By</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${requests
-              .map((r) => {
-                const bal = getLeaveBalanceExportText(r);
-                return `
-              <tr>
-                <td style="font-family: monospace; font-weight: 600;">${r.id}</td>
-                <td><strong>${r.employeeName}</strong><br/><span style="font-size: 9px; color: #64748b;">${r.employeeId}</span></td>
-                <td>${r.department}</td>
-                <td>${r.designation}</td>
-                <td>${r.leaveType}</td>
-                <td>${r.startDate} to ${r.endDate}</td>
-                <td style="text-align: center; font-weight: 700;">${r.totalDays}d</td>
-                <td style="text-align: center; font-weight: 700; color: #1d4ed8;">${bal.used}</td>
-                <td style="text-align: center; font-weight: 700;">${bal.remaining}</td>
-                <td>
-                  <span class="badge ${
-                    r.status === 'Approved'
-                      ? 'badge-approved'
-                      : r.status === 'Pending'
-                      ? 'badge-pending'
-                      : 'badge-rejected'
-                  }">
-                    ${r.status}
-                  </span>
-                </td>
-                <td>${r.approvedBy || r.rejectedBy || '-'}</td>
-              </tr>
-            `;
-              })
-              .join('')}
-          </tbody>
-        </table>
-
-        <div class="footer">
-          <span>Official Corporate Confidential Report • Godavari Wave Technologies Pvt Ltd.</span>
-          <span>Page 1 of 1</span>
-        </div>
-
-        <script>
-          window.onload = function() {
-            window.print();
-          };
-        </script>
-      </body>
-    </html>
-  `;
-
-  printWindow.document.write(html);
-  printWindow.document.close();
+  await downloadCorporatePdf({
+    reportTitle,
+    subtitleText: `Leave Requests & Balance Audit (${requests.length} ${requests.length === 1 ? 'Record' : 'Records'})`,
+    filename: `leave-report-${today}.pdf`,
+    summaryLine: [
+      `Total Records: ${requests.length}`,
+      `Total Leave Days: ${totalDays}`,
+      `Approved: ${approvedCount}`,
+      `Pending: ${pendingCount}`,
+      `Rejected: ${rejectedCount}`,
+    ].join('   |   '),
+    emptyMessage: 'No leave requests match the selected filters.',
+    columns: [
+      { key: 'employeeId', label: 'Employee ID', width: 58, align: 'left', isBold: true },
+      { key: 'employeeName', label: 'Employee Name', width: 92, align: 'left', isBold: true },
+      { key: 'department', label: 'Department', width: 68, align: 'left' },
+      { key: 'designation', label: 'Designation', width: 72, align: 'left' },
+      { key: 'leaveType', label: 'Leave Type', width: 66, align: 'left' },
+      { key: 'period', label: 'Leave Dates', width: 100, align: 'center' },
+      { key: 'totalDays', label: 'Days', width: 42, align: 'center', isBold: true },
+      { key: 'used', label: 'Used', width: 54, align: 'center' },
+      { key: 'remaining', label: 'Remaining', width: 56, align: 'center' },
+      { key: 'status', label: 'Status', width: 60, align: 'center', isStatus: true },
+      { key: 'reviewedBy', label: 'Reviewed By', width: 78, align: 'left' },
+    ],
+    rows: requests.map((r) => {
+      const bal = getLeaveBalanceExportText(r);
+      const startFmt = formatDateDDMMMYYYY(r.startDate);
+      const endFmt = formatDateDDMMMYYYY(r.endDate);
+      return {
+        employeeId: r.employeeId,
+        employeeName: r.employeeName,
+        department: r.department,
+        designation: r.designation,
+        leaveType: r.leaveType,
+        period: r.startDate === r.endDate ? startFmt : `${startFmt} to ${endFmt}`,
+        totalDays: `${r.totalDays}d`,
+        used: bal.used,
+        remaining: bal.remaining,
+        status: r.status,
+        reviewedBy: r.approvedBy || r.rejectedBy || '-',
+      };
+    }),
+  });
 };

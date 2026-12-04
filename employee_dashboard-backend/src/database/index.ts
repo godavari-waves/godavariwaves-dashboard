@@ -115,6 +115,10 @@ export const seedDefaultData = async (): Promise<void> => {
     }
   }
 
+  const alreadySeededCatalog = Boolean(
+    await Setting.findOne({ where: { key: 'initial_catalog_seeded_v1', value: 'true' } })
+  );
+
   // 3. Seed 4 Core Departments aligned exactly with Admin Frontend (DEPARTMENTS)
   const deptSeeds = [
     {
@@ -147,21 +151,28 @@ export const seedDefaultData = async (): Promise<void> => {
     },
   ];
   const deptMap = new Map<string, Department>();
-  for (const d of deptSeeds) {
-    const dept = await getOrCreate(Department, { name: d.name }, d);
-    deptMap.set(d.name, dept);
-    // Ensure a primary department Team exists for multiple Team Leads & Leave Rules
-    await getOrCreate(
-      Team,
-      { code: `DEPT-${d.code}` },
-      {
-        name: `${d.name} Team`,
-        code: `DEPT-${d.code}`,
-        department_id: getId(dept),
-        description: `Primary team for ${d.name}`,
-        status: 'Active',
-      }
-    );
+  if (!alreadySeededCatalog) {
+    for (const d of deptSeeds) {
+      const dept = await getOrCreate(Department, { name: d.name }, d);
+      deptMap.set(d.name, dept);
+      // Ensure a primary department Team exists for multiple Team Leads & Leave Rules
+      await getOrCreate(
+        Team,
+        { code: `DEPT-${d.code}` },
+        {
+          name: `${d.name} Team`,
+          code: `DEPT-${d.code}`,
+          department_id: getId(dept),
+          description: `Primary team for ${d.name}`,
+          status: 'Active',
+        }
+      );
+    }
+  } else {
+    const existingDepts = await Department.findAll();
+    for (const d of existingDepts) {
+      deptMap.set(d.name, d);
+    }
   }
 
   // 4. Seed Designations aligned exactly with Admin Frontend (DESIGNATIONS_BY_DEPARTMENT)
@@ -184,16 +195,23 @@ export const seedDefaultData = async (): Promise<void> => {
   };
 
   const desigMap = new Map<string, Designation>();
-  for (const [deptName, titles] of Object.entries(designationsByDept)) {
-    const dept = deptMap.get(deptName);
-    if (!dept) continue;
-    for (const title of titles) {
-      const desig = await getOrCreate(
-        Designation,
-        { title, department_id: getId(dept) },
-        { title, department_id: getId(dept), status: 'Active' }
-      );
-      desigMap.set(title, desig);
+  if (!alreadySeededCatalog) {
+    for (const [deptName, titles] of Object.entries(designationsByDept)) {
+      const dept = deptMap.get(deptName);
+      if (!dept) continue;
+      for (const title of titles) {
+        const desig = await getOrCreate(
+          Designation,
+          { title, department_id: getId(dept) },
+          { title, department_id: getId(dept), status: 'Active' }
+        );
+        desigMap.set(title, desig);
+      }
+    }
+  } else {
+    const existingDesigs = await Designation.findAll();
+    for (const d of existingDesigs) {
+      desigMap.set(d.title, d);
     }
   }
 
@@ -225,9 +243,11 @@ export const seedDefaultData = async (): Promise<void> => {
     },
   ];
   const leaveTypes: LeaveType[] = [];
-  for (const lt of leaveTypeSeeds) {
-    const record = await getOrCreate(LeaveType, { code: lt.code }, lt);
-    leaveTypes.push(record);
+  if (!alreadySeededCatalog) {
+    for (const lt of leaveTypeSeeds) {
+      const record = await getOrCreate(LeaveType, { code: lt.code }, lt);
+      leaveTypes.push(record);
+    }
   }
 
   // 6. Seed Default Settings
@@ -245,7 +265,7 @@ export const seedDefaultData = async (): Promise<void> => {
   }
 
   // 7. Seed Default Admin Account ONLY if no existing admin account exists (never overwrites existing accounts!)
-  const adminDept = deptMap.get('Administration')!;
+  const adminDept = deptMap.get('Administration') || (await Department.findOne({ order: [['id', 'ASC']] }));
   const existingAdmin = await User.findOne({
     where: {
       [Op.or]: [
@@ -273,7 +293,7 @@ export const seedDefaultData = async (): Promise<void> => {
       full_name: 'Admin User',
       company_email: adminEmail,
       phone: '+91 98480 10001',
-      department_id: getId(adminDept),
+      department_id: adminDept ? getId(adminDept) : null,
       designation_id: desigMap.get('Administrator') ? getId(desigMap.get('Administrator')) : null,
       joining_date: '2024-01-10',
       employment_type: 'Full-Time',
@@ -282,34 +302,46 @@ export const seedDefaultData = async (): Promise<void> => {
     });
   }
 
-  // 8. Seed Default Team Leave Rules for department teams if none exist
-  const swTeam = await Team.findOne({ where: { code: 'DEPT-SWD' } });
-  if (swTeam) {
+  // 8. Seed Default Team Leave Rules & Holidays only on initial catalog seed
+  if (!alreadySeededCatalog) {
+    const swTeam = await Team.findOne({ where: { code: 'DEPT-SWD' } });
+    if (swTeam) {
+      await getOrCreate(
+        TeamLeaveRule,
+        { team_id: getId(swTeam) },
+        {
+          team_id: getId(swTeam),
+          max_concurrent_leaves: 1,
+          min_workforce_percentage: 75,
+          rule_scope: 'Team',
+          department_id: deptMap.get('Software Development') ? getId(deptMap.get('Software Development')) : null,
+          allow_admin_override: true,
+          status: 'Active',
+        }
+      );
+    }
+
+    const holidayCount = await Holiday.count();
+    if (holidayCount === 0) {
+      await Holiday.bulkCreate([
+        { name: 'Republic Day', date: `${currentYear}-01-26`, type: 'National', description: 'Indian Republic Day', is_optional: false, year: currentYear },
+        { name: 'Independence Day', date: `${currentYear}-08-15`, type: 'National', description: 'Indian Independence Day', is_optional: false, year: currentYear },
+        { name: 'Gandhi Jayanti', date: `${currentYear}-10-02`, type: 'National', description: 'Birth anniversary of Mahatma Gandhi', is_optional: false, year: currentYear },
+        { name: 'Diwali Festival', date: `${currentYear}-11-08`, type: 'Festival', description: 'Festival of Lights', is_optional: false, year: currentYear },
+        { name: 'Christmas Day', date: `${currentYear}-12-25`, type: 'Festival', description: 'Christmas celebration', is_optional: false, year: currentYear },
+      ]);
+    }
+
     await getOrCreate(
-      TeamLeaveRule,
-      { team_id: getId(swTeam) },
+      Setting,
+      { key: 'initial_catalog_seeded_v1' },
       {
-        team_id: getId(swTeam),
-        max_concurrent_leaves: 1,
-        min_workforce_percentage: 75,
-        rule_scope: 'Team',
-        department_id: deptMap.get('Software Development') ? getId(deptMap.get('Software Development')) : null,
-        allow_admin_override: true,
-        status: 'Active',
+        key: 'initial_catalog_seeded_v1',
+        value: 'true',
+        group: 'system',
+        description: 'Tracks initial catalog seed so deleted items never reappear',
       }
     );
-  }
-
-  // 9. Seed Default Holidays (only if empty)
-  const holidayCount = await Holiday.count();
-  if (holidayCount === 0) {
-    await Holiday.bulkCreate([
-      { name: 'Republic Day', date: `${currentYear}-01-26`, type: 'National', description: 'Indian Republic Day', is_optional: false, year: currentYear },
-      { name: 'Independence Day', date: `${currentYear}-08-15`, type: 'National', description: 'Indian Independence Day', is_optional: false, year: currentYear },
-      { name: 'Gandhi Jayanti', date: `${currentYear}-10-02`, type: 'National', description: 'Birth anniversary of Mahatma Gandhi', is_optional: false, year: currentYear },
-      { name: 'Diwali Festival', date: `${currentYear}-11-08`, type: 'Festival', description: 'Festival of Lights', is_optional: false, year: currentYear },
-      { name: 'Christmas Day', date: `${currentYear}-12-25`, type: 'Festival', description: 'Christmas celebration', is_optional: false, year: currentYear },
-    ]);
   }
 
   // Keep references to unused imports clean for downstream callers

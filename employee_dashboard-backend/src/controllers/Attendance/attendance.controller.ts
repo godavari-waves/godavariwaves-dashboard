@@ -109,6 +109,54 @@ export class AttendanceController {
     }
   }
 
+  public async exportAdminAttendancePdf(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const source = req.method === 'GET' ? req.query : req.body || {};
+      const { buffer, filename } = await attendanceService.exportAdminAttendancePdf(
+        {
+          date: source.date as string | undefined,
+          startDate: source.startDate as string | undefined,
+          endDate: source.endDate as string | undefined,
+          dateRangeLabel: source.dateRangeLabel as string | undefined,
+          department: source.department as string | undefined,
+          designation: source.designation as string | undefined,
+          status: source.status as string | undefined,
+          search: source.search as string | undefined,
+          reportType: source.reportType as string | undefined,
+          activeSummary: source.activeSummary as string | undefined,
+        },
+        req.user?.userId
+      );
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(buffer);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async adminReport(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const data = await attendanceService.buildAdminAttendanceReport({
+        date: req.query.date as string | undefined,
+        startDate: req.query.startDate as string | undefined,
+        endDate: req.query.endDate as string | undefined,
+        dateRangeLabel: req.query.dateRangeLabel as string | undefined,
+        department: req.query.department as string | undefined,
+        designation: req.query.designation as string | undefined,
+        status: req.query.status as string | undefined,
+        search: req.query.search as string | undefined,
+        reportType: req.query.reportType as string | undefined,
+        activeSummary: req.query.activeSummary as string | undefined,
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      sendSuccess(res, data, 'Admin attendance report retrieved');
+    } catch (error) {
+      next(error);
+    }
+  }
+
   public async adminList(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const data = await attendanceService.adminListAttendance({

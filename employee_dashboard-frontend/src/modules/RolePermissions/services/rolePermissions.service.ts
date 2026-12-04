@@ -316,6 +316,28 @@ class RolePermissionsService {
   public async fetchAuditLogsFromApi() {
     return hrmsApi.getRoleAuditLogs();
   }
+
+  public async syncAuditLogsFromBackend(): Promise<ActivityLogItem[]> {
+    try {
+      const logs = await hrmsApi.getRoleAuditLogs();
+      if (Array.isArray(logs)) {
+        const mapped: ActivityLogItem[] = logs.map((log: any) => ({
+          id: String(log.id),
+          timestamp: `${log.date || ''} ${log.time || ''}`.trim() || String(log.createdAt || ''),
+          user: log.adminName || (log.user_id ? `Admin #${log.user_id}` : 'Admin'),
+          role: 'Admin',
+          module: log.affectedEmployee || log.entity_type || 'System',
+          action: log.actionPerformed || log.action || 'Action',
+          status: 'Success',
+        }));
+        localStorage.setItem(ACTIVITY_STORAGE_KEY, JSON.stringify(mapped));
+        return mapped;
+      }
+    } catch {
+      // Silent fallback
+    }
+    return this.getActivityLogs();
+  }
 }
 
 export const rolePermissionsService = new RolePermissionsService();

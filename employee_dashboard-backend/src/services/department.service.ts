@@ -1,10 +1,16 @@
 import { Op } from 'sequelize';
+import sequelize from '../config/db.config';
 import {
   Attendance,
+  Announcement,
+  CalendarEvent,
   Department,
   Designation,
   Employee,
+  EmployeeHistory,
+  Task,
   Team,
+  TeamLeaveRule,
   TeamMember,
   AuditLog,
 } from '../models';
@@ -192,6 +198,7 @@ export class DepartmentService {
       newValues: { name: dept.name, code: dept.code },
     });
 
+    emitHrmsSync('department', 'CREATED', { departmentId: dept.id });
     return this.getDepartmentById(dept.id);
   }
 
@@ -226,7 +233,54 @@ export class DepartmentService {
       newValues: dto,
     });
 
+    emitHrmsSync('department', 'UPDATED', { departmentId: dept.id });
     return this.getDepartmentById(dept.id);
+  }
+
+  public async deleteDepartment(id: number, adminUserId: number) {
+    const dept = await Department.findByPk(id);
+    if (!dept) throw new AppError('Department not found.', 404);
+
+    const assignedCount = await Employee.count({
+      where: { department_id: id, is_deleted: false },
+    });
+    if (assignedCount > 0) {
+      throw new AppError(
+        `Cannot delete department "${dept.name}" because ${assignedCount} employee(s) are assigned to it.`,
+        409
+      );
+    }
+
+    const deptName = dept.name;
+
+    await sequelize.transaction(async (t) => {
+      await Announcement.update({ department_id: null }, { where: { department_id: id }, transaction: t });
+      await CalendarEvent.update({ department_id: null }, { where: { department_id: id }, transaction: t });
+      await Task.update({ department_id: null }, { where: { department_id: id }, transaction: t });
+
+      const teams = await Team.findAll({ where: { department_id: id }, attributes: ['id'], transaction: t });
+      const teamIds = teams.map((tm) => tm.id);
+      if (teamIds.length > 0) {
+        await TeamLeaveRule.destroy({ where: { team_id: { [Op.in]: teamIds } }, transaction: t });
+        await TeamMember.destroy({ where: { team_id: { [Op.in]: teamIds } }, transaction: t });
+        await Team.destroy({ where: { id: { [Op.in]: teamIds } }, transaction: t });
+      }
+      await TeamLeaveRule.destroy({ where: { department_id: id }, transaction: t });
+      await Designation.destroy({ where: { department_id: id }, transaction: t });
+      await dept.destroy({ transaction: t });
+    });
+
+    await auditLogService.log({
+      userId: adminUserId,
+      action: 'DELETE_DEPARTMENT',
+      entityType: 'Department',
+      entityId: id,
+      oldValues: { name: deptName },
+    });
+
+    emitHrmsSync('department', 'DELETED', { departmentId: id });
+    emitHrmsSync('employee', 'DEPARTMENT_DELETED', { departmentId: id });
+    return { deleted: true, departmentId: id };
   }
 
   /**
@@ -370,6 +424,10 @@ export class DepartmentService {
       newValues: { title: designation.title, department_id: designation.department_id },
     });
 
+    emitHrmsSync('department', 'DESIGNATION_CREATED', {
+      designationId: designation.id,
+      departmentId: designation.department_id,
+    });
     return designation;
   }
 
@@ -398,34 +456,100 @@ export class DepartmentService {
       newValues: { title: designation.title },
     });
 
+    emitHrmsSync('department', 'DESIGNATION_UPDATED', {
+      designationId: designation.id,
+      departmentId: designation.department_id,
+    });
+    emitHrmsSync('employee', 'DESIGNATION_UPDATED', { designationId: designation.id });
     return designation;
   }
 
-  public async deleteDesignation(id: number, adminUserId: number) {
+  public async deleteDesignation(id: number, adminUserId: number, reassignToId?: number) {
     const designation = await Designation.findByPk(id);
     if (!designation) throw new AppError('Designation not found.', 404);
 
-    const assignedCount = await Employee.count({
-      where: { designation_id: id, is_deleted: false },
-    });
-    if (assignedCount > 0) {
-      throw new AppError(
-        `Cannot delete designation "${designation.title}" because ${assignedCount} active employee(s) hold it.`,
-        409
-      );
-    }
+    const title = designation.title;
+    const deptId = designation.department_id;
+    let reassignedCount = 0;
 
-    designation.status = 'Inactive';
-    await designation.save();
+    await sequelize.transaction(async (t) => {
+      const assignedEmployees = await Employee.findAll({
+        where: { designation_id: id, is_deleted: false },
+        transaction: t,
+      });
+
+      if (assignedEmployees.length > 0) {
+        if (!reassignToId || reassignToId === id) {
+          throw new AppError(
+            `Cannot delete designation "${title}" because ${assignedEmployees.length} active employee(s) hold it. Select a replacement designation.`,
+            409
+          );
+        }
+        const replacement = await Designation.findByPk(reassignToId, { transaction: t });
+        if (!replacement) {
+          throw new AppError('Replacement designation not found.', 404);
+        }
+
+        await Employee.update(
+          { designation_id: replacement.id },
+          { where: { designation_id: id }, transaction: t }
+        );
+        await TeamLeaveRule.update(
+          { designation_id: replacement.id },
+          { where: { designation_id: id }, transaction: t }
+        );
+
+        await Promise.all(
+          assignedEmployees.map((emp) =>
+            EmployeeHistory.create(
+              {
+                employee_id: emp.id,
+                event_type: 'StatusChanged',
+                title: 'Designation Reassigned',
+                description: `Designation "${title}" was permanently removed; reassigned to "${replacement.title}".`,
+                old_value: title,
+                new_value: replacement.title,
+                performed_by: adminUserId,
+              },
+              { transaction: t }
+            )
+          )
+        );
+        reassignedCount = assignedEmployees.length;
+      } else {
+        await Employee.update(
+          { designation_id: null },
+          { where: { designation_id: id }, transaction: t }
+        );
+        await TeamLeaveRule.update(
+          { designation_id: null },
+          { where: { designation_id: id }, transaction: t }
+        );
+      }
+
+      await designation.destroy({ transaction: t });
+    });
 
     await auditLogService.log({
       userId: adminUserId,
       action: 'DELETE_DESIGNATION',
       entityType: 'Designation',
       entityId: id,
+      oldValues: { title, department_id: deptId, reassignedCount },
     });
 
-    return { deleted: true };
+    await notificationService.notifyAdmins(
+      'System',
+      'Designation Deleted',
+      `Designation "${title}" was permanently deleted.${
+        reassignedCount > 0 ? ` Reassigned ${reassignedCount} employee(s).` : ''
+      }`,
+      '/employees'
+    );
+
+    emitHrmsSync('department', 'DESIGNATION_DELETED', { designationId: id, departmentId: deptId });
+    emitHrmsSync('employee', 'DESIGNATION_DELETED', { designationId: id, departmentId: deptId });
+    return { deleted: true, designationId: id, reassignedCount };
   }
 
   public async getDepartmentActivities(limit = 25) {

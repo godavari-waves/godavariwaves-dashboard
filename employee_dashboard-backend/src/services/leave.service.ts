@@ -8,6 +8,7 @@ import {
   Setting,
   Employee,
   Department,
+  Designation,
   TeamMember,
   TeamLeaveRule,
   LeaveConflict,
@@ -184,9 +185,41 @@ export class LeaveService {
       const lt = await LeaveType.findByPk(dto.id);
       if (!lt) throw new AppError('Leave type not found.', 404);
       await lt.update(dto);
+      emitHrmsSync('leave', 'LEAVE_TYPE_UPDATED', { leaveTypeId: lt.id });
       return lt;
     }
-    return LeaveType.create(dto);
+    const created = await LeaveType.create(dto);
+    emitHrmsSync('leave', 'LEAVE_TYPE_CREATED', { leaveTypeId: created.id });
+    return created;
+  }
+
+  public async deleteLeaveType(id: number, adminUserId: number) {
+    const lt = await LeaveType.findByPk(id);
+    if (!lt) throw new AppError('Leave type not found.', 404);
+
+    const requestCount = await LeaveRequest.count({ where: { leave_type_id: id } });
+    if (requestCount > 0) {
+      throw new AppError(
+        `Cannot delete leave type "${lt.name}" because ${requestCount} leave request record(s) reference it.`,
+        409
+      );
+    }
+
+    await sequelize.transaction(async (t) => {
+      await LeaveBalance.destroy({ where: { leave_type_id: id }, transaction: t });
+      await lt.destroy({ transaction: t });
+    });
+
+    await auditLogService.log({
+      userId: adminUserId,
+      action: 'DELETE_LEAVE_TYPE',
+      entityType: 'LeaveType',
+      entityId: id,
+      oldValues: { name: lt.name, code: lt.code },
+    });
+
+    emitHrmsSync('leave', 'LEAVE_TYPE_DELETED', { leaveTypeId: id });
+    return { deleted: true, leaveTypeId: id };
   }
 
   private async getMonthlyUsageByType(
@@ -594,8 +627,11 @@ export class LeaveService {
           model: Employee,
           as: 'employee',
           where: Object.keys(empWhere).length ? empWhere : undefined,
-          attributes: ['id', 'employee_code', 'full_name', 'department_id', 'profile_picture'],
-          include: [{ model: Department, as: 'department', attributes: ['id', 'name'] }],
+          attributes: ['id', 'employee_code', 'full_name', 'company_email', 'phone', 'department_id', 'designation_id', 'profile_picture'],
+          include: [
+            { model: Department, as: 'department', attributes: ['id', 'name'] },
+            { model: Designation, as: 'designation', attributes: ['id', 'title'] },
+          ],
         },
       ],
       order: [['createdAt', 'DESC']],
@@ -804,6 +840,14 @@ export class LeaveService {
       '/employee/leaves'
     );
 
+    const targetEmp = await Employee.findByPk(request.employee_id, { attributes: ['full_name'] });
+    await notificationService.notifyAdmins(
+      'Leave',
+      `Leave ${action}`,
+      `${targetEmp?.full_name || 'Employee'}'s ${leaveTypeObj?.name || 'leave'} (${request.start_date} to ${request.end_date}) was ${action.toLowerCase()}.`,
+      '/leaves'
+    );
+
     await auditLogService.log({
       userId: adminUserId,
       action: `LEAVE_${action.toUpperCase()}`,
@@ -875,6 +919,14 @@ export class LeaveService {
       'Approved Leave Cancelled',
       `Your approved ${leaveTypeObj?.name || 'leave'} (${request.start_date} to ${request.end_date}) has been cancelled. Reason: ${revokeReason}`,
       '/employee/leaves'
+    );
+
+    const targetEmpRevoke = await Employee.findByPk(request.employee_id, { attributes: ['full_name'] });
+    await notificationService.notifyAdmins(
+      'Leave',
+      'Leave Cancelled',
+      `${targetEmpRevoke?.full_name || 'Employee'}'s approved ${leaveTypeObj?.name || 'leave'} (${request.start_date} to ${request.end_date}) was cancelled.`,
+      '/leaves'
     );
 
     await auditLogService.log({

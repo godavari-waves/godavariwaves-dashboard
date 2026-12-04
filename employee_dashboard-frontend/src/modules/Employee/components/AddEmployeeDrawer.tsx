@@ -99,13 +99,17 @@ export const AddEmployeeDrawer: React.FC<AddEmployeeDrawerProps> = ({
 
   const designationsList = designationsByDept[department] || [];
 
-  // Reset / initialize when drawer opens
+  // Reset / initialize ONLY when drawer opens (not when existingEmployees polls in background)
+  const wasOpenRef = useRef(false);
+
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !wasOpenRef.current) {
       const nextId = generateNextEmployeeId(existingEmployees);
       setEmployeeId(nextId);
       setFirstName('');
       setLastName('');
+      setGender('Male');
+      setDateOfBirth('1998-01-01');
       setMobileNumber('');
       setPersonalEmail('');
       setAddress('');
@@ -130,6 +134,7 @@ export const AddEmployeeDrawer: React.FC<AddEmployeeDrawerProps> = ({
       setTouched({});
       setIsSubmitting(false);
     }
+    wasOpenRef.current = isOpen;
   }, [isOpen, existingEmployees, designationsByDept]);
 
   // Update designation default when department changes
@@ -303,6 +308,7 @@ export const AddEmployeeDrawer: React.FC<AddEmployeeDrawerProps> = ({
             </p>
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition"
           >
@@ -311,7 +317,18 @@ export const AddEmployeeDrawer: React.FC<AddEmployeeDrawerProps> = ({
         </div>
 
         {/* Form Body (Scrollable) */}
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-6">
+        <form
+          onSubmit={handleSubmit}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              const tag = (e.target as HTMLElement | null)?.tagName;
+              if (tag === 'INPUT' || tag === 'SELECT') {
+                e.preventDefault();
+              }
+            }
+          }}
+          className="flex-1 overflow-y-auto p-6 space-y-6"
+        >
           {/* SECTION 1: Personal Information */}
           <div className="space-y-4">
             <div className="flex items-center gap-2 pb-2 border-b border-slate-100">

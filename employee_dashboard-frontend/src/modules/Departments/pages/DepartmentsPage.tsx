@@ -9,7 +9,7 @@
  * No HR, No Finance, No CEO. Admin manages the organization.
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Building2,
   Users,
@@ -29,6 +29,8 @@ import {
 } from '../types/department.types';
 import { departmentService } from '../services/department.service';
 import employeeService from '../../Employee/services/employee.service';
+import { useLiveSync } from '../../../hooks/useLiveSync';
+import { useAuth } from '../../../context/AuthContext';
 import DepartmentSummaryCards, { DepartmentCardFilterType } from '../components/DepartmentSummaryCards';
 import DepartmentBreadcrumbTrail from '../components/DepartmentBreadcrumbTrail';
 import DepartmentActiveFilterChips from '../components/DepartmentActiveFilterChips';
@@ -58,6 +60,8 @@ const INITIAL_FILTERS: DepartmentFilterOptions = {
 };
 
 export const DepartmentsPage: React.FC = () => {
+  const { user } = useAuth();
+  const adminDisplayName = user?.employee?.fullName || user?.email || 'Administrator';
   // State
   const [departments, setDepartments] = useState<DepartmentItem[]>([]);
   const [metrics, setMetrics] = useState<DepartmentSummaryMetrics>(
@@ -119,7 +123,7 @@ export const DepartmentsPage: React.FC = () => {
   };
 
   // Load Data
-  const loadData = () => {
+  const loadData = useCallback(() => {
     const fetched = departmentService.getDepartments();
     setDepartments(fetched);
     setMetrics(departmentService.getSummaryMetrics());
@@ -138,29 +142,25 @@ export const DepartmentsPage: React.FC = () => {
       const refreshed = fetched.find((d) => d.id === selectedDeptForManage.id);
       if (refreshed) setSelectedDeptForManage(refreshed);
     }
-  };
+  }, [selectedDeptForDetails, selectedDeptForManage, selectedDeptForTeamLeads]);
+
+  const syncDepartments = useCallback(async () => {
+    await Promise.all([
+      employeeService.syncFromBackend().catch(() => {}),
+      departmentService.syncFromBackend().catch(() => {}),
+    ]);
+    loadData();
+  }, [loadData]);
+
+  useLiveSync(syncDepartments);
 
   useEffect(() => {
-    let mounted = true;
-    const syncAndLoad = async () => {
-      await Promise.all([
-        employeeService.syncFromBackend().catch(() => {}),
-        departmentService.syncFromBackend().catch(() => {}),
-      ]);
-      if (mounted) loadData();
-    };
     loadData();
-    void syncAndLoad();
-    const unsubDept = departmentService.subscribe(() => {
-      if (mounted) loadData();
-    });
-    window.addEventListener('gw:hrms-sync', syncAndLoad);
+    const unsubDept = departmentService.subscribe(loadData);
     return () => {
-      mounted = false;
       unsubDept();
-      window.removeEventListener('gw:hrms-sync', syncAndLoad);
     };
-  }, []);
+  }, [loadData]);
 
   // Filtered & Sorted Departments
   const filteredDepartments = useMemo(() => {
@@ -286,7 +286,7 @@ export const DepartmentsPage: React.FC = () => {
       }
     }
 
-    const res = departmentService.assignTeamLead(departmentId, employeeId, 'Admin User');
+    const res = departmentService.assignTeamLead(departmentId, employeeId, adminDisplayName);
     if (res.success) {
       loadData();
       showToast('Team Lead Assigned', res.message, 'success');
@@ -336,7 +336,7 @@ export const DepartmentsPage: React.FC = () => {
       }
     }
 
-    const res = departmentService.removeTeamLead(leadToRemove.deptId, leadToRemove.lead.id, 'Admin User');
+    const res = departmentService.removeTeamLead(leadToRemove.deptId, leadToRemove.lead.id, adminDisplayName);
     if (res.success) {
       loadData();
       setIsRemoveConfirmOpen(false);
@@ -347,9 +347,29 @@ export const DepartmentsPage: React.FC = () => {
     }
   };
 
-  // Save Department Parameters
-  const handleSaveDepartment = (id: string, updates: Partial<DepartmentItem>) => {
-    const res = departmentService.updateDepartment(id, updates, 'Admin User');
+  // Save Department Parameters (persisted to MySQL when backend ID exists)
+  const handleSaveDepartment = async (id: string, updates: Partial<DepartmentItem>) => {
+    const target = departments.find((d) => d.id === id);
+    if (target?.backendId) {
+      try {
+        await departmentService.updateDepartmentOnBackend(target.backendId, {
+          name: updates.name,
+          description: updates.description,
+          monthly_target: updates.monthlyTarget,
+          active_projects_count: updates.activeProjectsCount,
+          status: updates.status === 'Inactive' ? 'Inactive' : 'Active',
+        });
+        loadData();
+        showToast('Department Updated', `${updates.name || target.name} saved to database.`, 'success');
+        return;
+      } catch (err: any) {
+        const msg = err?.response?.data?.message || err?.message || 'Unable to update department.';
+        showToast('Update Failed', msg, 'error');
+        return;
+      }
+    }
+
+    const res = departmentService.updateDepartment(id, updates, adminDisplayName);
     if (res.success) {
       loadData();
       showToast('Department Updated', res.message, 'success');

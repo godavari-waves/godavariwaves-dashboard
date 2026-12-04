@@ -48,6 +48,15 @@ export class SettingsController {
       next(error);
     }
   }
+
+  public async deletePerformance(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const data = await settingsService.deletePerformanceReview(Number(req.params.id));
+      sendSuccess(res, data, 'Performance review permanently deleted');
+    } catch (error) {
+      next(error);
+    }
+  }
 }
 
 export default new SettingsController();

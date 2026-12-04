@@ -1,8 +1,11 @@
-import { useState, useEffect, type ChangeEvent } from 'react';
+import { useState, useEffect, useCallback, useRef, type ChangeEvent } from 'react';
 import { ArrowLeft, Building2, Camera, Save, ShieldCheck, KeyRound, Eye, EyeOff, Mail } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import AdminLayout from '../../../layouts/AdminLayout/AdminLayout';
 import { apiClient, extractApiError } from '../../../api/apiClient';
+import { useAuth } from '../../../context/AuthContext';
+import { useLiveSync } from '../../../hooks/useLiveSync';
+import { getAssetUrl } from '../../../config/env.config';
 import {
   getAdminInitials,
   readAdminProfile,
@@ -31,7 +34,18 @@ function getNewPasswordErrors(password: string, currentPassword: string): string
 
 function AdminProfileSettingsPage() {
   const navigate = useNavigate();
-  const [savedProfile, setSavedProfile] = useState<AdminProfile>(readAdminProfile);
+  const { user, refreshUser } = useAuth();
+  const lastUserIdRef = useRef<number | null>(user?.id ?? null);
+  const [adminEmployeeId, setAdminEmployeeId] = useState<number | null>(() => user?.employee?.id ?? null);
+  const [savedProfile, setSavedProfile] = useState<AdminProfile>(() =>
+    user
+      ? {
+          fullName: user.employee?.fullName || user.email.split('@')[0] || 'Administrator',
+          email: user.email,
+          avatarUrl: user.employee?.profilePicture ? (getAssetUrl(user.employee.profilePicture) || '') : '',
+        }
+      : readAdminProfile()
+  );
   const [draft, setDraft] = useState<AdminProfile>(savedProfile);
   const [validationMessage, setValidationMessage] = useState('');
   const [saveMessage, setSaveMessage] = useState('');
@@ -69,31 +83,65 @@ function AdminProfileSettingsPage() {
     confirmPassword === newPassword &&
     !isChangingPassword;
 
-  // Load live admin profile from backend on mount
+  const savedProfileRef = useRef(savedProfile);
+  savedProfileRef.current = savedProfile;
+
+  // Keep profile state strictly aligned with whichever Admin account is currently logged in
   useEffect(() => {
-    let isMounted = true;
-    apiClient
-      .get('/auth/me')
-      .then((res) => {
-        const u = res.data?.data?.user;
-        if (isMounted && u) {
-          const fullName = u.employee?.fullName || u.fullName || 'Admin User';
-          const email = u.email || 'admin@godavariwaves.com';
-          const liveProfile: AdminProfile = {
-            ...savedProfile,
-            fullName,
-            email,
-          };
-          setDraft(liveProfile);
-          setSavedProfile(liveProfile);
-          saveAdminProfile(liveProfile);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      isMounted = false;
+    if (!user) return;
+    const liveFromUser: AdminProfile = {
+      fullName: user.employee?.fullName || user.email.split('@')[0] || 'Administrator',
+      email: user.email || '',
+      avatarUrl: user.employee?.profilePicture ? (getAssetUrl(user.employee.profilePicture) || '') : '',
     };
+    setAdminEmployeeId(user.employee?.id ?? null);
+    if (lastUserIdRef.current !== user.id) {
+      lastUserIdRef.current = user.id;
+      setSavedProfile(liveFromUser);
+      setDraft(liveFromUser);
+      saveAdminProfile(liveFromUser);
+    }
+  }, [user]);
+
+  // Load live admin profile from backend & keep synced across tabs/devices
+  const syncAdminProfile = useCallback(async () => {
+    try {
+      const res = await apiClient.get('/auth/me');
+      const u = res.data?.data?.user || res.data?.data;
+      if (u) {
+        const fullName = u.employee?.fullName || u.fullName || u.email?.split('@')[0] || 'Administrator';
+        const email = u.email || '';
+        const avatarUrl = u.employee?.profilePicture ? (getAssetUrl(u.employee.profilePicture) || '') : '';
+        setAdminEmployeeId(u.employee?.id ?? null);
+        const liveProfile: AdminProfile = {
+          fullName,
+          email,
+          avatarUrl,
+        };
+        const prevSaved = savedProfileRef.current;
+        const userChanged = lastUserIdRef.current !== u.id;
+        lastUserIdRef.current = u.id;
+        setSavedProfile(liveProfile);
+        setDraft((prev) => {
+          // Always reset draft if the active admin changed, or if user hasn't modified fields locally
+          if (
+            userChanged ||
+            (prev.fullName === prevSaved.fullName &&
+              prev.email === prevSaved.email &&
+              prev.avatarUrl === prevSaved.avatarUrl)
+          ) {
+            return liveProfile;
+          }
+          return prev;
+        });
+        saveAdminProfile(liveProfile);
+      }
+    } catch {
+      // Ignore silent background fetch failure
+    }
   }, []);
+
+  useLiveSync(syncAdminProfile);
 
   const handlePhotoChange = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0];
@@ -146,12 +194,19 @@ function AdminProfileSettingsPage() {
     setSaveMessage('');
 
     try {
-      // Sync to backend database
-      const parts = fullName.split(' ');
+      const targetEmployeeId = adminEmployeeId || user?.employee?.id;
+      if (!targetEmployeeId) {
+        setValidationMessage('Unable to identify your Admin employee record in database.');
+        setIsSavingProfile(false);
+        return;
+      }
+
+      // Sync to backend database for the currently logged-in Admin
+      const parts = fullName.split(/\s+/);
       const firstName = parts[0] || fullName;
       const lastName = parts.slice(1).join(' ') || 'User';
 
-      await apiClient.put('/employees/1', {
+      await apiClient.put(`/employees/${targetEmployeeId}`, {
         first_name: firstName,
         last_name: lastName,
         company_email: email,
@@ -163,6 +218,7 @@ function AdminProfileSettingsPage() {
       saveAdminProfile(updatedProfile);
       setDraft(updatedProfile);
       setSavedProfile(updatedProfile);
+      await refreshUser();
       setSaveMessage('Profile and company email updated in database successfully.');
     } catch (error) {
       setValidationMessage(extractApiError(error, 'Unable to save profile changes. Please try again.'));
@@ -312,7 +368,7 @@ function AdminProfileSettingsPage() {
                         setDraft((profile) => ({ ...profile, email: event.target.value }));
                         setSaveMessage('');
                       }}
-                      placeholder="admin@godavariwaves.com"
+                      placeholder="admin@gmail.com"
                       type="email"
                       value={draft.email}
                     />
