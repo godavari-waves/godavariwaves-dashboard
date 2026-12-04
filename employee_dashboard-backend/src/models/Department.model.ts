@@ -2,6 +2,8 @@ import { Model, DataTypes, Sequelize, Optional } from 'sequelize';
 
 export interface DepartmentAttributes {
   id: number;
+  branch_id?: number | null;
+  created_by_user_id?: number | null;
   name: string;
   code: string;
   description?: string | null;
@@ -14,7 +16,7 @@ export interface DepartmentAttributes {
 
 export type DepartmentCreationAttributes = Optional<
   DepartmentAttributes,
-  'id' | 'description' | 'monthly_target' | 'active_projects_count' | 'status'
+  'id' | 'branch_id' | 'created_by_user_id' | 'description' | 'monthly_target' | 'active_projects_count' | 'status'
 >;
 
 export class Department
@@ -22,6 +24,8 @@ export class Department
   implements DepartmentAttributes
 {
   public id!: number;
+  public branch_id?: number | null;
+  public created_by_user_id?: number | null;
   public name!: string;
   public code!: string;
   public description?: string | null;
@@ -35,8 +39,10 @@ export class Department
     Department.init(
       {
         id: { type: DataTypes.INTEGER, autoIncrement: true, primaryKey: true },
-        name: { type: DataTypes.STRING(100), allowNull: false, unique: true },
-        code: { type: DataTypes.STRING(30), allowNull: false, unique: true },
+        branch_id: { type: DataTypes.INTEGER, allowNull: true },
+        created_by_user_id: { type: DataTypes.INTEGER, allowNull: true },
+        name: { type: DataTypes.STRING(100), allowNull: false },
+        code: { type: DataTypes.STRING(30), allowNull: false },
         description: { type: DataTypes.STRING(255), allowNull: true },
         monthly_target: { type: DataTypes.STRING(180), allowNull: true },
         active_projects_count: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },

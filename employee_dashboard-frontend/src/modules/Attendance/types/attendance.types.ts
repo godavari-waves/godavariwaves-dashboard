@@ -24,6 +24,8 @@ export type AttendanceSummaryFilter =
   | 'corrections';
 
 export interface AttendanceRecord {
+  afternoonClockIn?: string | null;
+  afternoonClockOut?: string | null;
   id: string;
   employeeKey: string;
   date: string;
@@ -37,6 +39,8 @@ export interface AttendanceRecord {
 }
 
 export interface AttendanceRow {
+  afternoonClockIn?: string | null;
+  afternoonClockOut?: string | null;
   employee: Employee;
   date: string;
   dateFormatted?: string;

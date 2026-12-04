@@ -2,6 +2,8 @@ import { Model, DataTypes, Sequelize, Optional } from 'sequelize';
 
 export interface DesignationAttributes {
   id: number;
+  branch_id?: number | null;
+  created_by_user_id?: number | null;
   title: string;
   department_id?: number | null;
   level?: string | null;
@@ -13,7 +15,7 @@ export interface DesignationAttributes {
 
 export type DesignationCreationAttributes = Optional<
   DesignationAttributes,
-  'id' | 'department_id' | 'level' | 'description' | 'status'
+  'id' | 'branch_id' | 'created_by_user_id' | 'department_id' | 'level' | 'description' | 'status'
 >;
 
 export class Designation
@@ -21,6 +23,8 @@ export class Designation
   implements DesignationAttributes
 {
   public id!: number;
+  public branch_id?: number | null;
+  public created_by_user_id?: number | null;
   public title!: string;
   public department_id?: number | null;
   public level?: string | null;
@@ -33,6 +37,8 @@ export class Designation
     Designation.init(
       {
         id: { type: DataTypes.INTEGER, autoIncrement: true, primaryKey: true },
+        branch_id: { type: DataTypes.INTEGER, allowNull: true },
+        created_by_user_id: { type: DataTypes.INTEGER, allowNull: true },
         title: { type: DataTypes.STRING(100), allowNull: false },
         department_id: { type: DataTypes.INTEGER, allowNull: true },
         level: { type: DataTypes.STRING(50), allowNull: true },

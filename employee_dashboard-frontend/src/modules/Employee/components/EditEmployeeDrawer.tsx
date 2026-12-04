@@ -428,15 +428,15 @@ export const EditEmployeeDrawer: React.FC<EditEmployeeDrawerProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Reporting Manager</label>
-                <select
-                  value={reportingManagerId}
-                  onChange={(e) => setReportingManagerId(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                >
-                  <option value="">None</option>
-                  <option value="Admin">Admin</option>
-                </select>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Reporting Manager (Super Admin Transfer Only)
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  value={employee?.reportingManagerName || 'Branch Admin'}
+                  className="w-full px-3 py-2 border border-slate-200 bg-slate-50 rounded-lg text-sm text-slate-600 cursor-not-allowed"
+                />
               </div>
 
               <div>

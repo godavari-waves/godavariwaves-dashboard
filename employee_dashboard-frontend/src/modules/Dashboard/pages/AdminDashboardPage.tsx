@@ -17,6 +17,7 @@ import { getAdminDashboardData } from '../services/dashboard.service';
 import employeeService from '../../Employee/services/employee.service';
 import type { DashboardMetrics } from '../types/dashboard.types';
 import { useLiveSync } from '../../../hooks/useLiveSync';
+import { DailyAttendanceOverview } from '../../Attendance/components/DailyAttendanceOverview';
 
 function AdminDashboardPage() {
   const navigate = useNavigate();
@@ -196,6 +197,7 @@ function AdminDashboardPage() {
             {pendingRequestCards.map((card) => <StatCard {...card} key={card.title} />)}
           </div>
         </section>
+        <DailyAttendanceOverview />
       </div>
     </AdminLayout>
   );

@@ -18,11 +18,12 @@ import { apiClient, extractApiError } from '../../../api/apiClient';
 import { useToast } from '../../../providers/ToastProvider';
 import { getAssetUrl } from '../../../config/env.config';
 import { useLiveSync } from '../../../hooks/useLiveSync';
+import { useAuth } from '../../../context/AuthContext';
 import {
   calculateLateMinutesFromClockIn,
   formatLateDuration,
   formatWorkingDuration,
-  formatWorkingTimer,
+  formatAttendanceWorkingTimer,
 } from '../../../helpers/attendance.helper';
 import {
   LoadingSpinner,
@@ -45,6 +46,7 @@ interface DashboardData {
     designation?: { title: string } | null;
   };
   today: string;
+  officeTimezone?: string;
   summary: {
     todayAttendanceStatus: string;
     workingHours: number;
@@ -112,6 +114,8 @@ const EMPTY_DASHBOARD_DATA: DashboardData = {
 export const EmployeeDashboardPage: React.FC = () => {
   const navigate = useNavigate();
   const { showToast } = useToast();
+  const { user } = useAuth();
+  const usesDailyPunches = user?.role === 'Employee';
 
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -150,22 +154,36 @@ export const EmployeeDashboardPage: React.FC = () => {
 
   useLiveSync(loadDashboard);
 
+  const punchTime = new Intl.DateTimeFormat('en-GB', {
+    timeZone: data?.officeTimezone || 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(nowMs);
+  const punches = [
+    { event: 'morning-in', label: 'Morning Clock-In', opens: '09:30', time: data?.todayAttendance?.clock_in },
+    { event: 'afternoon-in', label: 'Afternoon Clock-In', opens: '13:30', time: data?.todayAttendance?.afternoon_clock_in },
+    { event: 'afternoon-out', label: 'Afternoon Clock-Out', opens: '14:30', time: data?.todayAttendance?.afternoon_clock_out },
+    { event: 'evening-out', label: 'Evening Clock-Out', opens: '18:30', time: data?.todayAttendance?.clock_out },
+  ];
+  const nextPunch = punches.find((punch) => !punch.time);
+  const lastPunch = [...punches].reverse().find((punch) => punch.time);
+
   const activeClockInIso =
     data?.todayAttendance?.clock_in && !data?.todayAttendance?.clock_out
       ? data.todayAttendance.clock_in
       : null;
 
   useEffect(() => {
-    if (!activeClockInIso) return;
+    if (!activeClockInIso && !usesDailyPunches) return;
     setNowMs(Date.now());
     const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [activeClockInIso]);
+  }, [activeClockInIso, usesDailyPunches]);
 
-  const handleClockIn = useCallback(async () => {
+  const handleClockIn = useCallback(async (event = 'morning-in') => {
     setClockLoading(true);
     try {
-      const res = await apiClient.post('/attendance/clock-in');
+      const res = usesDailyPunches
+        ? await apiClient.post('/attendance/punch', { event, date: data?.today })
+        : await apiClient.post('/attendance/clock-in');
       const clockedInRecord = res.data?.data as AttendanceRecord | undefined;
       if (clockedInRecord) {
         setData((prev) =>
@@ -181,14 +199,14 @@ export const EmployeeDashboardPage: React.FC = () => {
             : prev
         );
       }
-      showToast('Clocked in successfully!', 'success');
+      showToast(res.data.message || 'Clocked in successfully!', 'success');
       await loadDashboard();
     } catch (err) {
       showToast(extractApiError(err), 'error');
     } finally {
       setClockLoading(false);
     }
-  }, [loadDashboard, showToast]);
+  }, [data?.today, loadDashboard, showToast, usesDailyPunches]);
 
   const handleClockOutClick = useCallback(async () => {
     const todayStr = data?.today || new Date().toISOString().split('T')[0];
@@ -201,7 +219,9 @@ export const EmployeeDashboardPage: React.FC = () => {
 
     setClockLoading(true);
     try {
-      const res = await apiClient.post('/attendance/clock-out');
+      const res = usesDailyPunches
+        ? await apiClient.post('/attendance/punch', { event: 'evening-out', date: data?.today })
+        : await apiClient.post('/attendance/clock-out');
       const clockedOutRecord = res.data?.data as AttendanceRecord | undefined;
       if (clockedOutRecord) {
         setData((prev) =>
@@ -218,7 +238,7 @@ export const EmployeeDashboardPage: React.FC = () => {
             : prev
         );
       }
-      showToast('Shift completed and clocked out successfully!', 'success');
+      showToast(usesDailyPunches ? res.data.message : 'Shift completed and clocked out successfully!', 'success');
       await loadDashboard();
     } catch (err) {
       const errMsg = extractApiError(err);
@@ -230,7 +250,7 @@ export const EmployeeDashboardPage: React.FC = () => {
     } finally {
       setClockLoading(false);
     }
-  }, [data?.recentWorkUpdates, data?.today, loadDashboard, showToast]);
+  }, [data?.recentWorkUpdates, data?.today, loadDashboard, showToast, usesDailyPunches]);
 
   const handleSubmitWorkUpdateAndClockOut = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -264,7 +284,9 @@ export const EmployeeDashboardPage: React.FC = () => {
       });
 
       // 2. Perform Clock-Out
-      const clockOutRes = await apiClient.post('/attendance/clock-out');
+      const clockOutRes = usesDailyPunches
+        ? await apiClient.post('/attendance/punch', { event: 'evening-out', date: data?.today })
+        : await apiClient.post('/attendance/clock-out');
       const clockedOutRecord = clockOutRes.data?.data as AttendanceRecord | undefined;
       if (clockedOutRecord) {
         setData((prev) =>
@@ -282,7 +304,7 @@ export const EmployeeDashboardPage: React.FC = () => {
         );
       }
 
-      showToast('Daily work update submitted and clocked out successfully! Shift completed.', 'success');
+      showToast(usesDailyPunches ? clockOutRes.data.message : 'Daily work update submitted and clocked out successfully! Shift completed.', 'success');
       setIsClockOutModalOpen(false);
       setWorkCompleted('');
       setRemainingWork('');
@@ -307,7 +329,7 @@ export const EmployeeDashboardPage: React.FC = () => {
 
   const liveWorkingHoursDisplay = useMemo(() => {
     if (todayAttendance?.clock_in && !todayAttendance?.clock_out) {
-      return formatWorkingTimer(todayAttendance.clock_in, nowMs);
+      return formatAttendanceWorkingTimer(todayAttendance, nowMs);
     }
     return (
       todayAttendance?.working_duration ||
@@ -318,11 +340,7 @@ export const EmployeeDashboardPage: React.FC = () => {
       )
     );
   }, [
-    todayAttendance?.clock_in,
-    todayAttendance?.clock_out,
-    todayAttendance?.working_duration,
-    todayAttendance?.working_minutes,
-    todayAttendance?.working_hours,
+    todayAttendance,
     summary.workingHours,
     nowMs,
   ]);
@@ -515,11 +533,11 @@ export const EmployeeDashboardPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {!todayAttendance?.clock_in ? (
+          {!usesDailyPunches && (!todayAttendance?.clock_in ? (
             <button
               className="inline-flex h-10 items-center gap-2 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:opacity-60"
               disabled={clockLoading}
-              onClick={handleClockIn}
+              onClick={() => void handleClockIn()}
               type="button"
             >
               <LogIn aria-hidden="true" className="h-4 w-4" />
@@ -540,7 +558,7 @@ export const EmployeeDashboardPage: React.FC = () => {
               <CheckCircle2 aria-hidden="true" className="h-4 w-4" />
               Shift Completed ({todayAttendance.working_hours}h)
             </span>
-          )}
+          ))}
           <button
             className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 shadow-sm transition hover:border-blue-200 hover:bg-slate-50 hover:text-blue-700"
             onClick={() => navigate('/employee/work-updates')}
@@ -604,6 +622,36 @@ export const EmployeeDashboardPage: React.FC = () => {
             </span>
           </div>
 
+          {usesDailyPunches ? (
+            <>
+              <div className="mt-5 grid gap-2.5 sm:grid-cols-2">
+                {punches.map((punch) => (
+                  <div key={punch.event} className="rounded-xl border border-slate-100 bg-slate-50/70 p-3">
+                    <p className="text-xs text-slate-500">{punch.time ? formatTime(punch.time) : `Opens at ${punch.opens}`}</p>
+                    <button
+                      type="button"
+                      disabled={!data || Boolean(lastPunch?.event === 'evening-out') || nextPunch !== punch || punchTime < punch.opens || clockLoading || isSubmittingWorkUpdate}
+                      onClick={() => punch.event === 'evening-out' ? void handleClockOutClick() : void handleClockIn(punch.event)}
+                      className="mt-2 w-full rounded-lg bg-blue-600 px-2 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-600"
+                    >
+                      {punch.label}
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
+                <span>Status <strong>{todayAttendance?.status || summary.todayAttendanceStatus}</strong></span>
+                <span>Last punch <strong>{formatTime(lastPunch?.time)}</strong></span>
+                {todayAttendance?.clock_out && <strong className="text-emerald-700">Attendance completed</strong>}
+                {todayAttendance?.morning_session_minutes != null && (
+                  <span>Morning session <strong>{formatWorkingDuration(todayAttendance.morning_session_minutes, null, '0 Minutes')}</strong></span>
+                )}
+                {todayAttendance?.afternoon_session_minutes != null && (
+                  <span>Afternoon session <strong>{formatWorkingDuration(todayAttendance.afternoon_session_minutes, null, '0 Minutes')}</strong></span>
+                )}
+              </div>
+            </>
+          ) : (
           <div className="mt-5 grid grid-cols-3 gap-2.5">
             <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3">
               <p className="text-[11px] font-medium text-slate-500">Clock In</p>
@@ -624,6 +672,7 @@ export const EmployeeDashboardPage: React.FC = () => {
               </p>
             </div>
           </div>
+          )}
 
           <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4 text-xs text-slate-500">
             <span>Working Hours: <strong className="text-slate-800">{liveWorkingHoursDisplay}</strong></span>

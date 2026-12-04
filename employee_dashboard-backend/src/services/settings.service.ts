@@ -2,6 +2,26 @@ import { Setting, PerformanceReview, Employee, Department, Attendance, LeaveRequ
 import { AppError } from '../utils/appError.util';
 import { getTodayDateString } from '../utils/dateUtils.util';
 import emitHrmsSync from '../utils/syncEmitter.util';
+import auditLogService from './auditLog.service';
+
+const SUPER_ADMIN_ONLY_SETTING_KEYS = new Set([
+  'office_start_time',
+  'office_end_time',
+  'grace_period_minutes',
+  'late_threshold_time',
+  'half_day_hours',
+  'full_day_hours',
+  'auto_absent_time',
+  'weekend_days',
+  'morning_clock_in_start',
+  'morning_clock_in_end',
+  'morning_clock_out_start',
+  'morning_clock_out_end',
+  'afternoon_clock_in_start',
+  'afternoon_clock_in_end',
+  'afternoon_clock_out_start',
+  'afternoon_clock_out_end',
+]);
 
 export class SettingsService {
   public async getAllSettings() {
@@ -9,9 +29,28 @@ export class SettingsService {
     return rows;
   }
 
-  public async updateSettings(items: Array<{ key: string; value: string; group?: string; description?: string }>) {
+  public async updateSettings(
+    items: Array<{ key: string; value: string; group?: string; description?: string }>,
+    actorUserId?: number,
+    isSuperAdmin = false
+  ) {
+    if (!isSuperAdmin) {
+      const restricted = items.find(
+        (i) =>
+          SUPER_ADMIN_ONLY_SETTING_KEYS.has(i.key) ||
+          i.group === 'office_policy'
+      );
+      if (restricted) {
+        throw new AppError(
+          'Forbidden: Only Super Admin can modify office timings and attendance rules.',
+          403
+        );
+      }
+    }
+
+    const oldMap = new Map<string, string>();
     for (const item of items) {
-      const [setting] = await Setting.findOrCreate({
+      const [setting, created] = await Setting.findOrCreate({
         where: { key: item.key },
         defaults: {
           key: item.key,
@@ -20,10 +59,22 @@ export class SettingsService {
           description: item.description || null,
         },
       });
+      if (!created) oldMap.set(item.key, setting.value);
       setting.value = String(item.value);
       await setting.save();
     }
-    emitHrmsSync('all', 'SETTINGS_UPDATED', { count: items.length });
+
+    await auditLogService.log({
+      userId: actorUserId ?? null,
+      action: 'UPDATE_SETTINGS',
+      entityType: 'Setting',
+      module: 'Settings',
+      affectedRecord: `${items.length} setting(s)`,
+      oldValues: Object.fromEntries(oldMap),
+      newValues: Object.fromEntries(items.map((i) => [i.key, i.value])),
+    });
+
+    emitHrmsSync('settings', 'SETTINGS_UPDATED', { count: items.length });
     return this.getAllSettings();
   }
 
@@ -72,19 +123,33 @@ export class SettingsService {
     });
   }
 
-  public async getReportsSummary() {
-    const [employees, attendance, leaves, tasks, departments] = await Promise.all([
-      Employee.count({ where: { is_deleted: false } }),
-      Attendance.findAll(),
-      LeaveRequest.findAll(),
-      Task.findAll(),
+  public async getReportsSummary(branchId?: number | null) {
+    const empWhere: Record<string, unknown> = { is_deleted: false };
+    const deptWhere: Record<string, unknown> = {};
+    if (branchId) {
+      empWhere.branch_id = branchId;
+      deptWhere.branch_id = branchId;
+    }
+
+    const branchEmployees = await Employee.findAll({
+      where: empWhere,
+      attributes: ['id'],
+    });
+    const branchEmpIds = branchEmployees.map((e) => e.id);
+    const empFilter = branchId ? { employee_id: branchEmpIds } : undefined;
+
+    const [attendance, leaves, tasks, departments] = await Promise.all([
+      branchId && branchEmpIds.length === 0 ? Promise.resolve([]) : Attendance.findAll({ where: empFilter }),
+      branchId && branchEmpIds.length === 0 ? Promise.resolve([]) : LeaveRequest.findAll({ where: empFilter }),
+      branchId && branchEmpIds.length === 0 ? Promise.resolve([]) : Task.findAll({ where: branchId ? { assigned_to: branchEmpIds } : undefined }),
       Department.findAll({
-        include: [{ model: Employee, as: 'employees', where: { is_deleted: false }, required: false, attributes: ['id'] }],
+        where: deptWhere,
+        include: [{ model: Employee, as: 'employees', where: empWhere, required: false, attributes: ['id'] }],
       }),
     ]);
 
     return {
-      totalEmployees: employees,
+      totalEmployees: branchEmployees.length,
       attendanceStats: {
         totalRecords: attendance.length,
         present: attendance.filter((a) => a.status === 'Present').length,

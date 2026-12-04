@@ -26,7 +26,8 @@ export class TaskService {
       due_date: string;
       assigned_date?: string;
       attachments?: string[];
-    }
+    },
+    branchIdScope?: number | null
   ) {
     if (!dto.title?.trim() || !dto.assigned_to || !dto.due_date) {
       throw new AppError('Task title, assignee, and due date are required.', 400);
@@ -34,6 +35,9 @@ export class TaskService {
 
     const assignee = await Employee.findByPk(dto.assigned_to);
     if (!assignee) throw new AppError('Assigned employee not found.', 404);
+    if (branchIdScope && Number(assignee.branch_id) !== Number(branchIdScope)) {
+      throw new AppError('Forbidden: Cannot assign tasks to employees from another branch.', 403);
+    }
 
     const task = await Task.create({
       title: dto.title.trim(),
@@ -69,10 +73,13 @@ export class TaskService {
       action: 'ASSIGN_TASK',
       entityType: 'Task',
       entityId: task.id,
+      module: 'Tasks',
+      affectedRecord: `${task.title} -> ${assignee.full_name}`,
+      branchId: assignee.branch_id ?? null,
       newValues: { title: task.title, assignedTo: assignee.id, dueDate: task.due_date },
     });
 
-    emitHrmsSync('all', 'TASK_ASSIGNED', { employeeId: assignee.id, taskId: task.id });
+    emitHrmsSync('task', 'TASK_ASSIGNED', { employeeId: assignee.id, branchId: assignee.branch_id, taskId: task.id });
     return this.getTaskById(task.id);
   }
 
@@ -206,6 +213,7 @@ export class TaskService {
     departmentId?: number;
     employeeId?: number;
     delayedOnly?: boolean;
+    branchId?: number | null;
   }) {
     const where: Record<string, unknown> = {};
     if (filters.status && filters.status !== 'All') where.status = filters.status;
@@ -220,7 +228,12 @@ export class TaskService {
     const tasks = await Task.findAll({
       where,
       include: [
-        { model: Employee, as: 'assignee', attributes: ['id', 'employee_code', 'full_name'] },
+        {
+          model: Employee,
+          as: 'assignee',
+          where: filters.branchId ? { branch_id: filters.branchId, is_deleted: false } : undefined,
+          attributes: ['id', 'employee_code', 'full_name', 'branch_id'],
+        },
         { model: Department, as: 'department', attributes: ['id', 'name'] },
         { model: TaskUpdate, as: 'updates' },
       ],

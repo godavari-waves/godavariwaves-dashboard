@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import taskService from '../../services/task.service';
 import { sendSuccess } from '../../utils/apiResponse.util';
+import { getBranchScope } from '../../middlewares/role.middleware';
 
 export class TaskController {
   public async getMyTasks(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -38,12 +39,14 @@ export class TaskController {
 
   public async adminListTasks(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      const scope = getBranchScope(req.user, req.query.branchId as string | undefined);
       const data = await taskService.adminListTasks({
         status: req.query.status as string | undefined,
         priority: req.query.priority as string | undefined,
         departmentId: req.query.departmentId ? Number(req.query.departmentId) : undefined,
         employeeId: req.query.employeeId ? Number(req.query.employeeId) : undefined,
         delayedOnly: req.query.delayedOnly === 'true',
+        branchId: scope.branchId,
       });
       sendSuccess(res, data, 'All tasks and analytics retrieved');
     } catch (error) {
@@ -53,7 +56,8 @@ export class TaskController {
 
   public async createTask(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const task = await taskService.createTask(req.user!.userId, req.body);
+      const scope = getBranchScope(req.user);
+      const task = await taskService.createTask(req.user!.userId, req.body, scope.branchId);
       sendSuccess(res, task, 'Task assigned successfully', 201);
     } catch (error) {
       next(error);

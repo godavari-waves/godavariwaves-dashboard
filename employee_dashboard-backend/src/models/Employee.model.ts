@@ -14,6 +14,11 @@ export interface EmployeeAttributes {
   department_id?: number | null;
   designation_id?: number | null;
   reporting_manager_id?: number | null;
+  reporting_manager_name?: string | null;
+  branch_id?: number | null;
+  admin_id?: number | null;
+  office_location?: string | null;
+  timezone?: string | null;
   date_of_birth?: string | null;
   joining_date: string;
   employment_type: 'Full-Time' | 'Part-Time' | 'Contract' | 'Intern';
@@ -41,6 +46,11 @@ export type EmployeeCreationAttributes = Optional<
   | 'department_id'
   | 'designation_id'
   | 'reporting_manager_id'
+  | 'reporting_manager_name'
+  | 'branch_id'
+  | 'admin_id'
+  | 'office_location'
+  | 'timezone'
   | 'date_of_birth'
   | 'employment_type'
   | 'employment_status'
@@ -73,6 +83,11 @@ export class Employee
   public department_id?: number | null;
   public designation_id?: number | null;
   public reporting_manager_id?: number | null;
+  public reporting_manager_name?: string | null;
+  public branch_id?: number | null;
+  public admin_id?: number | null;
+  public office_location?: string | null;
+  public timezone?: string | null;
   public date_of_birth?: string | null;
   public joining_date!: string;
   public employment_type!: 'Full-Time' | 'Part-Time' | 'Contract' | 'Intern';
@@ -106,6 +121,11 @@ export class Employee
         department_id: { type: DataTypes.INTEGER, allowNull: true },
         designation_id: { type: DataTypes.INTEGER, allowNull: true },
         reporting_manager_id: { type: DataTypes.BIGINT, allowNull: true },
+        reporting_manager_name: { type: DataTypes.STRING(160), allowNull: true },
+        branch_id: { type: DataTypes.INTEGER, allowNull: true },
+        admin_id: { type: DataTypes.INTEGER, allowNull: true },
+        office_location: { type: DataTypes.STRING(200), allowNull: true },
+        timezone: { type: DataTypes.STRING(64), allowNull: true },
         date_of_birth: { type: DataTypes.DATEONLY, allowNull: true },
         joining_date: { type: DataTypes.DATEONLY, allowNull: false },
         employment_type: {

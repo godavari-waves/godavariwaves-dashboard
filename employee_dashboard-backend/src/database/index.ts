@@ -20,11 +20,15 @@ import {
   Announcement,
   Setting,
   EmployeeHistory,
+  Branch,
+  BranchTiming,
+  EmployeeTransfer,
 } from '../models';
 import { ROLES } from '../constants/roles.constants';
 import { PERMISSIONS } from '../constants/permissions.constants';
 import { hashPassword } from '../utils/password.util';
 import { logger } from '../utils/logger.util';
+import { validateStrongPassword } from '../validators/employee.validator';
 
 const getId = (model: any): number => {
   if (!model) return 0;
@@ -54,9 +58,10 @@ const getOrCreate = async (model: any, where: any, defaults: any) => {
 export const seedDefaultData = async (): Promise<void> => {
   const currentYear = new Date().getFullYear();
 
-  // 1. Seed Roles (Admin, HR, Manager, Employee)
+  // 1. Seed Roles (Super Admin, Admin, HR, Manager, Employee)
   const roleSeeds = [
-    { name: ROLES.ADMIN, description: 'Full system administration and HRMS control' },
+    { name: ROLES.SUPER_ADMIN, description: 'Enterprise Super Admin overseeing all branches, admins, and governance' },
+    { name: ROLES.ADMIN, description: 'Branch administrator and HRMS control' },
     { name: ROLES.HR, description: 'Human Resources management and approvals' },
     { name: ROLES.MANAGER, description: 'Department/Team manager' },
     { name: ROLES.EMPLOYEE, description: 'Standard employee dashboard access' },
@@ -83,10 +88,17 @@ export const seedDefaultData = async (): Promise<void> => {
     permMap.set(permName, perm);
   }
 
+  const superAdminRole = roleMap.get(ROLES.SUPER_ADMIN)!;
   const adminRole = roleMap.get(ROLES.ADMIN)!;
+  const hrRole = roleMap.get(ROLES.HR)!;
   const employeeRole = roleMap.get(ROLES.EMPLOYEE)!;
 
   for (const perm of permMap.values()) {
+    await getOrCreate(
+      RolePermission,
+      { role_id: getId(superAdminRole), permission_id: getId(perm) },
+      { role_id: getId(superAdminRole), permission_id: getId(perm) }
+    );
     await getOrCreate(
       RolePermission,
       { role_id: getId(adminRole), permission_id: getId(perm) },
@@ -194,24 +206,17 @@ export const seedDefaultData = async (): Promise<void> => {
     Administration: ['Administrator', 'Office Executive', 'Operations Coordinator'],
   };
 
-  const desigMap = new Map<string, Designation>();
   if (!alreadySeededCatalog) {
     for (const [deptName, titles] of Object.entries(designationsByDept)) {
       const dept = deptMap.get(deptName);
       if (!dept) continue;
       for (const title of titles) {
-        const desig = await getOrCreate(
+        await getOrCreate(
           Designation,
           { title, department_id: getId(dept) },
           { title, department_id: getId(dept), status: 'Active' }
         );
-        desigMap.set(title, desig);
       }
-    }
-  } else {
-    const existingDesigs = await Designation.findAll();
-    for (const d of existingDesigs) {
-      desigMap.set(d.title, d);
     }
   }
 
@@ -264,42 +269,127 @@ export const seedDefaultData = async (): Promise<void> => {
     await getOrCreate(Setting, { key: s.key }, s);
   }
 
-  // 7. Seed Default Admin Account ONLY if no existing admin account exists (never overwrites existing accounts!)
-  const adminDept = deptMap.get('Administration') || (await Department.findOne({ order: [['id', 'ASC']] }));
-  const existingAdmin = await User.findOne({
-    where: {
-      [Op.or]: [
-        { email: 'admin@godavariwaves.com' },
-        { email: 'admin@godavariwave.com' },
-        { role_id: getId(adminRole) },
-      ],
-    },
-  });
+  // 2.5 Ensure Default Branch & Branch Timing exist cleanly
+  let defaultBranch = await Branch.findOne({ where: { is_default: true }, order: [['id', 'ASC']] });
+  if (!defaultBranch) {
+    defaultBranch = await Branch.findOne({ order: [['id', 'ASC']] });
+  }
+  if (!defaultBranch && !alreadySeededCatalog) {
+    defaultBranch = await Branch.create({
+      branch_code: 'HYD-01',
+      name: 'Hyderabad Branch (Head Office)',
+      office_location: 'Head Office - Hyderabad',
+      city: 'Hyderabad',
+      state: 'Telangana',
+      country: 'India',
+      timezone: 'Asia/Kolkata',
+      is_default: true,
+      status: 'Active',
+    });
+  }
+  if (defaultBranch) {
+    await getOrCreate(
+      BranchTiming,
+    { branch_id: getId(defaultBranch) },
+    {
+      branch_id: getId(defaultBranch),
+      office_start_time: envConfig.officePolicy.startTime,
+      office_end_time: envConfig.officePolicy.endTime,
+      morning_clock_in_start: '09:00',
+      morning_clock_in_end: envConfig.officePolicy.startTime,
+      morning_clock_out_start: '13:00',
+      morning_clock_out_end: '13:30',
+      afternoon_clock_in_start: '14:00',
+      afternoon_clock_in_end: '14:15',
+      afternoon_clock_out_start: '18:00',
+      afternoon_clock_out_end: envConfig.officePolicy.endTime,
+      grace_period_minutes: envConfig.officePolicy.gracePeriodMinutes,
+      late_mark_time: envConfig.officePolicy.lateThresholdTime,
+      half_day_hours: 4.5,
+      full_day_hours: 9.0,
+      half_day_time: '14:00',
+      absent_time: '11:00',
+      weekend_days: '[0,6]',
+      holiday_rules: 'Company and branch holidays excluded from absent and leave days',
+      attendance_rules: JSON.stringify({
+        autoAbsentEnabled: true,
+        mandatoryWorkUpdateOnLogout: true,
+        allowOvertime: false,
+      }),
+    }
+    );
+  }
 
-  if (!existingAdmin) {
-    const adminEmail = 'admin@godavariwaves.com';
-    const adminUser = await User.create({
-      email: adminEmail,
-      password_hash: await hashPassword('Admin@123'),
-      role_id: getId(adminRole),
-      dashboard_access: 'both',
+  // 7a. Seed Super Admin account ONLY if none exists
+  const existingSuperAdmins = await User.findAll({ where: { role_id: getId(superAdminRole) } });
+  if (existingSuperAdmins.length > 1) {
+    throw new Error('More than one Super Admin account exists. Resolve duplicate Super Admin accounts before starting the server.');
+  }
+  if (existingSuperAdmins.length === 1) {
+    await existingSuperAdmins[0].update({ super_admin_slot: 1 });
+  } else {
+    if (!envConfig.superAdmin.password) {
+      throw new Error('Set SUPER_ADMIN_PASSWORD in the backend environment before initializing the first Super Admin account.');
+    }
+    const superAdminPasswordError = validateStrongPassword(envConfig.superAdmin.password);
+    if (superAdminPasswordError) {
+      throw new Error(`SUPER_ADMIN_PASSWORD is invalid: ${superAdminPasswordError}`);
+    }
+    await User.create({
+      email: envConfig.superAdmin.email.trim().toLowerCase(),
+      password_hash: await hashPassword(envConfig.superAdmin.password),
+      role_id: getId(superAdminRole),
+      dashboard_access: 'admin',
+      branch_id: null,
       is_active: true,
+      super_admin_slot: 1,
     });
-    await Employee.create({
-      user_id: getId(adminUser),
-      employee_code: 'GW-ADM-001',
-      first_name: 'Admin',
-      last_name: 'User',
-      full_name: 'Admin User',
-      company_email: adminEmail,
-      phone: '+91 98480 10001',
-      department_id: adminDept ? getId(adminDept) : null,
-      designation_id: desigMap.get('Administrator') ? getId(desigMap.get('Administrator')) : null,
-      joining_date: '2024-01-10',
-      employment_type: 'Full-Time',
-      employment_status: 'Active',
-      is_deleted: false,
-    });
+  }
+
+  // 7b. Backfill existing Admins, Employees, Departments, Designations into default Branch cleanly
+  if (defaultBranch) {
+    const defaultBranchId = getId(defaultBranch);
+  await User.update(
+    { branch_id: defaultBranchId },
+    { where: { role_id: { [Op.in]: [getId(adminRole), getId(hrRole)] }, branch_id: null } }
+  );
+  const primaryAdmin =
+    (await User.findOne({ where: { email: 'admin@godavariwaves.com' } })) ||
+    (await User.findOne({ where: { role_id: getId(adminRole), branch_id: defaultBranchId }, order: [['id', 'ASC']] }));
+  const primaryAdminEmp = primaryAdmin
+    ? await Employee.findOne({ where: { user_id: getId(primaryAdmin), is_deleted: false } })
+    : null;
+
+  await Department.update({ branch_id: defaultBranchId }, { where: { branch_id: null } });
+  await Designation.update({ branch_id: defaultBranchId }, { where: { branch_id: null } });
+  await Employee.update(
+    {
+      branch_id: defaultBranchId,
+      office_location: defaultBranch.office_location,
+      timezone: defaultBranch.timezone,
+    },
+    { where: { branch_id: null } }
+  );
+  if (primaryAdmin) {
+    await Employee.update(
+      { admin_id: getId(primaryAdmin) },
+      { where: { admin_id: null } }
+    );
+  }
+  if (primaryAdminEmp) {
+    await Employee.update(
+      {
+        reporting_manager_id: getId(primaryAdminEmp),
+        reporting_manager_name: primaryAdminEmp.full_name,
+      },
+      {
+        where: {
+          reporting_manager_id: null,
+          id: { [Op.ne]: getId(primaryAdminEmp) },
+        },
+      }
+    );
+  }
   }
 
   // 8. Seed Default Team Leave Rules & Holidays only on initial catalog seed
@@ -350,6 +440,7 @@ export const seedDefaultData = async (): Promise<void> => {
   void CalendarEvent;
   void Announcement;
   void EmployeeHistory;
+  void EmployeeTransfer;
 };
 
 /**
@@ -407,6 +498,75 @@ export const initializeDatabase = async (): Promise<void> => {
   } catch (err) {
     logger.warn('Could not verify/add users.active_session_id column:', err);
   }
+
+  // Safe additive column migrations for Enterprise Multi-Branch Hierarchy
+  const multiBranchColumnMigrations: Array<{ table: string; column: string; ddl: string }> = [
+    { table: 'attendance', column: 'afternoon_clock_in', ddl: 'ALTER TABLE attendance ADD COLUMN afternoon_clock_in DATETIME NULL' },
+    { table: 'attendance', column: 'afternoon_clock_out', ddl: 'ALTER TABLE attendance ADD COLUMN afternoon_clock_out DATETIME NULL' },
+    { table: 'attendance', column: 'four_punch_day', ddl: 'ALTER TABLE attendance ADD COLUMN four_punch_day TINYINT(1) NOT NULL DEFAULT 0' },
+    { table: 'users', column: 'branch_id', ddl: 'ALTER TABLE users ADD COLUMN branch_id INT NULL AFTER role_id' },
+    { table: 'users', column: 'created_by_user_id', ddl: 'ALTER TABLE users ADD COLUMN created_by_user_id INT NULL AFTER branch_id' },
+    { table: 'employees', column: 'branch_id', ddl: 'ALTER TABLE employees ADD COLUMN branch_id INT NULL AFTER reporting_manager_id' },
+    { table: 'employees', column: 'admin_id', ddl: 'ALTER TABLE employees ADD COLUMN admin_id INT NULL AFTER branch_id' },
+    { table: 'employees', column: 'reporting_manager_name', ddl: 'ALTER TABLE employees ADD COLUMN reporting_manager_name VARCHAR(160) NULL AFTER reporting_manager_id' },
+    { table: 'employees', column: 'office_location', ddl: 'ALTER TABLE employees ADD COLUMN office_location VARCHAR(200) NULL AFTER admin_id' },
+    { table: 'employees', column: 'timezone', ddl: 'ALTER TABLE employees ADD COLUMN timezone VARCHAR(64) NULL AFTER office_location' },
+    { table: 'departments', column: 'branch_id', ddl: 'ALTER TABLE departments ADD COLUMN branch_id INT NULL AFTER id' },
+    { table: 'departments', column: 'created_by_user_id', ddl: 'ALTER TABLE departments ADD COLUMN created_by_user_id INT NULL AFTER branch_id' },
+    { table: 'designations', column: 'branch_id', ddl: 'ALTER TABLE designations ADD COLUMN branch_id INT NULL AFTER id' },
+    { table: 'designations', column: 'created_by_user_id', ddl: 'ALTER TABLE designations ADD COLUMN created_by_user_id INT NULL AFTER branch_id' },
+    { table: 'holidays', column: 'branch_id', ddl: 'ALTER TABLE holidays ADD COLUMN branch_id INT NULL AFTER id' },
+    { table: 'audit_logs', column: 'activity_id', ddl: 'ALTER TABLE audit_logs ADD COLUMN activity_id VARCHAR(48) NULL AFTER id' },
+    { table: 'audit_logs', column: 'admin_name', ddl: 'ALTER TABLE audit_logs ADD COLUMN admin_name VARCHAR(150) NULL AFTER user_id' },
+    { table: 'audit_logs', column: 'branch_id', ddl: 'ALTER TABLE audit_logs ADD COLUMN branch_id INT NULL AFTER admin_name' },
+    { table: 'audit_logs', column: 'branch_name', ddl: 'ALTER TABLE audit_logs ADD COLUMN branch_name VARCHAR(150) NULL AFTER branch_id' },
+    { table: 'audit_logs', column: 'office_location', ddl: 'ALTER TABLE audit_logs ADD COLUMN office_location VARCHAR(200) NULL AFTER branch_name' },
+    { table: 'audit_logs', column: 'module', ddl: 'ALTER TABLE audit_logs ADD COLUMN module VARCHAR(80) NULL AFTER office_location' },
+    { table: 'audit_logs', column: 'affected_record', ddl: 'ALTER TABLE audit_logs ADD COLUMN affected_record VARCHAR(200) NULL AFTER entity_id' },
+    { table: 'audit_logs', column: 'status', ddl: "ALTER TABLE audit_logs ADD COLUMN status VARCHAR(40) NULL DEFAULT 'Success' AFTER new_values" },
+    { table: 'audit_logs', column: 'reason', ddl: 'ALTER TABLE audit_logs ADD COLUMN reason VARCHAR(300) NULL AFTER status' },
+  ];
+  for (const m of multiBranchColumnMigrations) {
+    try {
+      const [cols] = await sequelize.query(`SHOW COLUMNS FROM \`${m.table}\` LIKE '${m.column}'`);
+      if (Array.isArray(cols) && cols.length === 0) {
+        await sequelize.query(m.ddl);
+        logger.info(`Added ${m.table}.${m.column} column cleanly.`);
+      }
+    } catch (err) {
+      logger.warn(`Could not verify/add ${m.table}.${m.column} column:`, err);
+    }
+  }
+
+  // Replace global unique indexes on departments.name / departments.code / holidays.date with branch-aware uniqueness
+  try {
+    const [deptIdxRows] = await sequelize.query("SHOW INDEX FROM departments WHERE Non_unique = 0 AND Key_name <> 'PRIMARY'");
+    const deptIndexes = new Set((deptIdxRows as Array<{ Key_name: string }>).map((r) => r.Key_name));
+    if (deptIndexes.has('name')) {
+      await sequelize.query('ALTER TABLE departments DROP INDEX `name`');
+    }
+    if (deptIndexes.has('code')) {
+      await sequelize.query('ALTER TABLE departments DROP INDEX `code`');
+    }
+    if (!deptIndexes.has('uniq_dept_branch_name')) {
+      await sequelize.query('CREATE UNIQUE INDEX uniq_dept_branch_name ON departments (branch_id, name)');
+    }
+    if (!deptIndexes.has('uniq_dept_branch_code')) {
+      await sequelize.query('CREATE UNIQUE INDEX uniq_dept_branch_code ON departments (branch_id, code)');
+    }
+  } catch (err) {
+    logger.warn('Could not update branch-aware department unique indexes:', err);
+  }
+  try {
+    const [holIdxRows] = await sequelize.query("SHOW INDEX FROM holidays WHERE Non_unique = 0 AND Key_name <> 'PRIMARY'");
+    const holIndexes = new Set((holIdxRows as Array<{ Key_name: string }>).map((r) => r.Key_name));
+    if (holIndexes.has('date')) {
+      await sequelize.query('ALTER TABLE holidays DROP INDEX `date`');
+    }
+  } catch (err) {
+    logger.warn('Could not update branch-aware holiday unique indexes:', err);
+  }
+
   logger.info('Sequelize models verified against MySQL 8.');
   await seedDefaultData();
   logger.info('Default reference records verified without overwriting existing data.');

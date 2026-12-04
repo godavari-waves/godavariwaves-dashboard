@@ -3,6 +3,7 @@ import { Request, Response, NextFunction } from 'express';
 import profileService from '../../services/profile.service';
 import { sendSuccess } from '../../utils/apiResponse.util';
 import { AppError } from '../../utils/appError.util';
+import { getBranchScope } from '../../middlewares/role.middleware';
 
 export class ProfileController {
   public async getMyProfile(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -62,8 +63,10 @@ export class ProfileController {
 
   public async adminListRequests(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      const scope = getBranchScope(req.user, req.query.branchId as string | undefined);
       const data = await profileService.adminListUpdateRequests(
-        req.query.status as string | undefined
+        req.query.status as string | undefined,
+        scope.branchId
       );
       sendSuccess(res, data, 'Profile update requests retrieved');
     } catch (error) {
@@ -73,10 +76,13 @@ export class ProfileController {
 
   public async approveRequest(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      const scope = getBranchScope(req.user);
       const data = await profileService.reviewUpdateRequest(
         Number(req.params.id),
         req.user!.userId,
-        'Approved'
+        'Approved',
+        undefined,
+        scope.branchId
       );
       sendSuccess(res, data, 'Profile update request approved');
     } catch (error) {
@@ -86,11 +92,13 @@ export class ProfileController {
 
   public async rejectRequest(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      const scope = getBranchScope(req.user);
       const data = await profileService.reviewUpdateRequest(
         Number(req.params.id),
         req.user!.userId,
         'Rejected',
-        req.body?.rejection_reason
+        req.body?.rejection_reason,
+        scope.branchId
       );
       sendSuccess(res, data, 'Profile update request rejected');
     } catch (error) {

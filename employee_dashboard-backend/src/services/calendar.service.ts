@@ -2,6 +2,7 @@ import { Op } from 'sequelize';
 import { Holiday, CalendarEvent, Employee, LeaveRequest, LeaveType } from '../models';
 import { AppError } from '../utils/appError.util';
 import emitHrmsSync from '../utils/syncEmitter.util';
+import auditLogService from './auditLog.service';
 
 export class CalendarService {
   public async getUnifiedEvents(params: {
@@ -9,13 +10,24 @@ export class CalendarService {
     endDate: string;
     employeeId?: number | null;
     departmentId?: number | null;
+    branchId?: number | null;
     isAdmin?: boolean;
   }) {
-    const { startDate, endDate, employeeId, departmentId, isAdmin } = params;
+    const { startDate, endDate, employeeId, departmentId, branchId, isAdmin } = params;
+
+    const empWhere: Record<string, unknown> = {
+      employment_status: 'Active',
+      is_deleted: false,
+      date_of_birth: { [Op.ne]: null },
+    };
+    if (branchId) empWhere.branch_id = branchId;
 
     const [holidays, events, employeesWithDob, approvedLeaves] = await Promise.all([
       Holiday.findAll({
-        where: { date: { [Op.between]: [startDate, endDate] } },
+        where: {
+          date: { [Op.between]: [startDate, endDate] },
+          ...(branchId ? { [Op.or]: [{ branch_id: null }, { branch_id: branchId }] } : {}),
+        },
         order: [['date', 'ASC']],
       }),
       CalendarEvent.findAll({
@@ -34,7 +46,7 @@ export class CalendarService {
         order: [['start_date', 'ASC']],
       }),
       Employee.findAll({
-        where: { employment_status: 'Active', is_deleted: false, date_of_birth: { [Op.ne]: null } },
+        where: empWhere,
         attributes: ['id', 'full_name', 'date_of_birth'],
       }),
       LeaveRequest.findAll({
@@ -45,7 +57,12 @@ export class CalendarService {
           ...(!isAdmin && employeeId ? { employee_id: employeeId } : {}),
         },
         include: [
-          { model: Employee, as: 'employee', attributes: ['id', 'full_name'] },
+          {
+            model: Employee,
+            as: 'employee',
+            where: branchId ? { branch_id: branchId } : undefined,
+            attributes: ['id', 'full_name', 'branch_id'],
+          },
           { model: LeaveType, as: 'leaveType', attributes: ['id', 'name', 'code'] },
         ],
       }),
@@ -163,24 +180,38 @@ export class CalendarService {
     return { deleted: true };
   }
 
-  public async listHolidays(year?: number) {
+  public async listHolidays(year?: number, branchId?: number | null) {
     const where: Record<string, unknown> = {};
     if (year) where.year = year;
+    if (branchId) {
+      where[Op.or as unknown as string] = [{ branch_id: null }, { branch_id: branchId }];
+    }
     return Holiday.findAll({ where, order: [['date', 'ASC']] });
   }
 
-  public async createHoliday(dto: {
-    name: string;
-    date: string;
-    type?: 'National' | 'Festival' | 'Company' | 'Optional';
-    description?: string;
-    is_optional?: boolean;
-  }) {
+  public async createHoliday(
+    dto: {
+      name: string;
+      date: string;
+      branch_id?: number | null;
+      type?: 'National' | 'Festival' | 'Company' | 'Optional';
+      description?: string;
+      is_optional?: boolean;
+    },
+    actorUserId?: number,
+    enforcedBranchId?: number | null
+  ) {
     if (!dto.name?.trim() || !dto.date) {
       throw new AppError('Holiday name and date are required.', 400);
     }
+    const branchId = enforcedBranchId !== undefined ? enforcedBranchId : dto.branch_id ?? null;
+    const dup = await Holiday.findOne({ where: { date: dto.date, branch_id: branchId } });
+    if (dup) {
+      throw new AppError(`A holiday already exists for ${dto.date} in this scope.`, 409);
+    }
     const year = parseInt(dto.date.slice(0, 4), 10) || new Date().getFullYear();
     const created = await Holiday.create({
+      branch_id: branchId,
       name: dto.name.trim(),
       date: dto.date,
       type: dto.type || 'Company',
@@ -188,14 +219,46 @@ export class CalendarService {
       is_optional: dto.is_optional ?? dto.type === 'Optional',
       year,
     });
-    emitHrmsSync('all', 'HOLIDAY_CREATED', { holidayId: created.id });
+    if (actorUserId) {
+      await auditLogService.log({
+        userId: actorUserId,
+        action: 'CREATE_HOLIDAY',
+        entityType: 'Holiday',
+        entityId: created.id,
+        module: 'Holidays',
+        affectedRecord: `${created.name} (${created.date})`,
+        branchId,
+        newValues: created.toJSON(),
+      });
+    }
+    emitHrmsSync('all', 'HOLIDAY_CREATED', { holidayId: created.id, ...(branchId ? { branchId } : {}) });
     return created;
   }
 
-  public async deleteHoliday(id: number) {
-    const deleted = await Holiday.destroy({ where: { id } });
-    if (!deleted) throw new AppError('Holiday not found.', 404);
-    emitHrmsSync('all', 'HOLIDAY_DELETED', { holidayId: id });
+  public async deleteHoliday(id: number, actorUserId?: number, branchScopeId?: number | null) {
+    const holiday = await Holiday.findByPk(id);
+    if (!holiday) throw new AppError('Holiday not found.', 404);
+    if (branchScopeId && holiday.branch_id !== branchScopeId) {
+      throw new AppError('Forbidden: Admins can only delete holidays belonging to their own branch.', 403);
+    }
+    const snapshot = holiday.toJSON();
+    await holiday.destroy();
+    if (actorUserId) {
+      await auditLogService.log({
+        userId: actorUserId,
+        action: 'DELETE_HOLIDAY',
+        entityType: 'Holiday',
+        entityId: id,
+        module: 'Holidays',
+        affectedRecord: `${snapshot.name} (${snapshot.date})`,
+        branchId: snapshot.branch_id ?? null,
+        oldValues: snapshot,
+      });
+    }
+    emitHrmsSync('all', 'HOLIDAY_DELETED', {
+      holidayId: id,
+      ...(snapshot.branch_id ? { branchId: snapshot.branch_id } : {}),
+    });
     return { deleted: true };
   }
 }

@@ -140,7 +140,7 @@ class AttendanceService {
       if (Array.isArray(records)) {
         const mappedRecords: AttendanceRecord[] = records.map((r: any) => {
           const workingMins =
-            Number(r.working_minutes || 0) > 0
+            r.four_punch_day || Number(r.working_minutes || 0) > 0
               ? Number(r.working_minutes)
               : r.clock_in && r.clock_out
               ? Math.max(0, Math.round((new Date(r.clock_out).getTime() - new Date(r.clock_in).getTime()) / 60000))
@@ -158,6 +158,8 @@ class AttendanceService {
             employeeKey: String(r.employee_id),
             date: r.date,
             loginTime: r.clock_in ? formatTime12Hour(r.clock_in, '') || null : null,
+            afternoonClockIn: r.afternoon_clock_in,
+            afternoonClockOut: r.afternoon_clock_out,
             logoutTime: r.clock_out ? formatTime12Hour(r.clock_out, '') || null : null,
             status: (r.status === 'Half-Day' ? 'Half Day' : r.status) as AttendanceStatus,
             lateMinutes,
@@ -276,6 +278,8 @@ class AttendanceService {
         employee,
         date,
         loginTime: record?.loginTime ?? null,
+        afternoonClockIn: record?.afternoonClockIn ?? null,
+        afternoonClockOut: record?.afternoonClockOut ?? null,
         logoutTime: record?.logoutTime ?? null,
         workingMinutes: record?.workingMinutes ?? calculated.workingMinutes,
         lateMinutes: record?.lateMinutes ?? calculated.lateMinutes,

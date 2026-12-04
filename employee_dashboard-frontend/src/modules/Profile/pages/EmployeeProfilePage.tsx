@@ -58,7 +58,7 @@ interface ProfileData {
 
 export const EmployeeProfilePage: React.FC = () => {
   const { showToast } = useToast();
-  const { refreshUser } = useAuth();
+  const { user, refreshUser } = useAuth();
   const [data, setData] = useState<ProfileData | null>(null);
   const [loading, setLoading] = useState(true);
   const [apiNotice, setApiNotice] = useState<string | null>(null);
@@ -179,7 +179,12 @@ export const EmployeeProfilePage: React.FC = () => {
     { label: 'Designation', value: profile.designation?.title || 'Unassigned', protected: true },
     {
       label: 'Reporting Manager',
-      value: profile.reportingManager?.full_name || 'None Assigned',
+      value: profile.reportingManager?.full_name || user?.employee?.reportingManagerName || 'Branch Admin',
+      protected: true,
+    },
+    {
+      label: 'Assigned Branch & Location',
+      value: user?.branch ? `${user.branch.name} (${user.branch.officeLocation})` : (user?.employee?.officeLocation || 'Head Office'),
       protected: true,
     },
     { label: 'Joining Date', value: profile.joining_date, protected: true },

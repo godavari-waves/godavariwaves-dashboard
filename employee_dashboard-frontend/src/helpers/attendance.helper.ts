@@ -183,3 +183,17 @@ export const formatWorkingTimer = (clockInIso?: string | null, nowMs: number = D
   const secs = totalSeconds % 60;
   return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 };
+
+export const formatAttendanceWorkingTimer = (
+  attendance: {
+    clock_in?: string | null;
+    afternoon_clock_in?: string | null;
+    afternoon_clock_out?: string | null;
+  },
+  nowMs: number
+): string => {
+  if (!attendance.afternoon_clock_in) return formatWorkingTimer(attendance.clock_in, nowMs);
+  const morning = Math.max(0, Date.parse(attendance.afternoon_clock_in) - Date.parse(attendance.clock_in ?? ''));
+  const afternoon = attendance.afternoon_clock_out ? Math.max(0, nowMs - Date.parse(attendance.afternoon_clock_out)) : 0;
+  return formatWorkingTimer(new Date(0).toISOString(), (morning || 0) + (afternoon || 0));
+};

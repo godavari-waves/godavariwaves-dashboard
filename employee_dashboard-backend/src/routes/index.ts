@@ -19,6 +19,7 @@ import historyRoutes from './history.routes';
 import profileRoutes from './profile.routes';
 import settingsRoutes from './settings.routes';
 import reportRoutes from './report.routes';
+import superAdminRoutes from './superAdmin.routes';
 
 const router = Router();
 
@@ -67,5 +68,6 @@ router.use('/history', historyRoutes);
 router.use('/profile', profileRoutes);
 router.use('/settings', settingsRoutes);
 router.use('/reports', reportRoutes);
+router.use('/super-admin', superAdminRoutes);
 
 export default router;

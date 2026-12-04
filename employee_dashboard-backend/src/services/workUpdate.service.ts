@@ -144,14 +144,16 @@ export class WorkUpdateService {
     departmentId?: number;
     employeeId?: number;
     workDate?: string;
+    branchId?: number | null;
   }) {
     const where: Record<string, unknown> = {};
     if (filters.status && filters.status !== 'All') where.status = filters.status;
     if (filters.employeeId) where.employee_id = filters.employeeId;
     if (filters.workDate) where.work_date = filters.workDate;
 
-    const empWhere: Record<string, unknown> = {};
+    const empWhere: Record<string, unknown> = { is_deleted: false };
     if (filters.departmentId) empWhere.department_id = filters.departmentId;
+    if (filters.branchId) empWhere.branch_id = filters.branchId;
 
     return WorkUpdate.findAll({
       where,
@@ -159,8 +161,8 @@ export class WorkUpdateService {
         {
           model: Employee,
           as: 'employee',
-          where: Object.keys(empWhere).length ? empWhere : undefined,
-          attributes: ['id', 'employee_code', 'full_name', 'department_id', 'profile_picture'],
+          where: empWhere,
+          attributes: ['id', 'employee_code', 'full_name', 'department_id', 'branch_id', 'profile_picture'],
           include: [{ model: Department, as: 'department', attributes: ['id', 'name'] }],
         },
       ],
@@ -172,10 +174,15 @@ export class WorkUpdateService {
     id: number,
     adminUserId: number,
     status: 'Approved' | 'Rejected' | 'Revision Required',
-    feedback?: string
+    feedback?: string,
+    branchIdScope?: number | null
   ) {
     const record = await WorkUpdate.findByPk(id);
     if (!record) throw new AppError('Work update not found.', 404);
+    const emp = await Employee.findByPk(record.employee_id, { attributes: ['id', 'full_name', 'branch_id'] });
+    if (branchIdScope && emp && Number(emp.branch_id) !== Number(branchIdScope)) {
+      throw new AppError('Forbidden: Cannot review work update from another branch.', 403);
+    }
 
     if ((status === 'Rejected' || status === 'Revision Required') && !feedback?.trim()) {
       throw new AppError('Feedback is required when rejecting or requesting revision.', 400);
@@ -202,11 +209,15 @@ export class WorkUpdateService {
       action: `WORK_UPDATE_${status.replace(/\s+/g, '_').toUpperCase()}`,
       entityType: 'WorkUpdate',
       entityId: record.id,
+      module: 'Work Updates',
+      affectedRecord: `${emp?.full_name || 'Employee'} (${record.work_date})`,
+      branchId: emp?.branch_id ?? null,
       newValues: { status, feedback },
     });
 
     emitHrmsSync('work_update', `REVIEWED_${status.replace(/\s+/g, '_').toUpperCase()}`, {
       employeeId: record.employee_id,
+      branchId: emp?.branch_id ?? null,
       workUpdateId: record.id,
       status,
     });

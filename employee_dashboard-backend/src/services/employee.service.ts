@@ -3,7 +3,10 @@ import sequelize from '../config/db.config';
 import {
   User,
   Role,
+  Branch,
+  BranchTiming,
   Employee,
+  EmployeeTransfer,
   Department,
   Designation,
   LeaveType,
@@ -30,8 +33,8 @@ import {
 } from '../models';
 import { AppError } from '../utils/appError.util';
 import { hashPassword } from '../utils/password.util';
-import { getOfficeDateParts, getTodayDateString, isWeekend } from '../utils/dateUtils.util';
-import { ADMIN_ROLES } from '../constants/roles.constants';
+import { getOfficeDateParts, getTodayDateString, isWeekend, OFFICE_TIMEZONE, parseTimeToMinutes } from '../utils/dateUtils.util';
+import { ADMIN_ROLES, ROLES } from '../constants/roles.constants';
 import {
   validateCompanyEmailFormat,
   validatePersonalEmailFormat,
@@ -84,14 +87,55 @@ export interface CreateEmployeeDTO {
 }
 
 export class EmployeeService {
-  public async getMetadata() {
+  private ensureEmployeeBranchScope(emp: Employee, branchIdScope?: number | null) {
+    if (branchIdScope && Number(emp.branch_id) !== Number(branchIdScope)) {
+      throw new AppError('Forbidden: Cannot access or modify employees from another branch.', 403);
+    }
+  }
+
+  private async resolveCreatorBranchContext(adminUserId: number) {
+    const adminUser = await User.findByPk(adminUserId, {
+      include: [
+        { model: Employee, as: 'employee', attributes: ['id', 'full_name', 'branch_id'] },
+        { model: Branch, as: 'branch' },
+      ],
+    });
+    const adminEmp = adminUser?.get('employee') as Employee | undefined;
+    let branch = adminUser?.get('branch') as Branch | undefined;
+    const branchId = adminEmp?.branch_id ?? adminUser?.branch_id ?? branch?.id ?? null;
+    if (!branch && branchId) {
+      branch = (await Branch.findByPk(branchId)) || undefined;
+    }
+    if (!branch) {
+      branch = (await Branch.findOne({ where: { is_default: true }, order: [['id', 'ASC']] })) || undefined;
+    }
+    const managerName =
+      adminEmp?.full_name || adminUser?.email?.split('@')[0] || 'Branch Admin';
+    return {
+      branchId: branch?.id ?? branchId ?? null,
+      officeLocation: branch?.office_location || null,
+      timezone: branch?.timezone || 'Asia/Kolkata',
+      managerEmpId: adminEmp?.id ?? null,
+      managerName,
+    };
+  }
+
+  public async getMetadata(branchId?: number | null) {
+    const deptWhere: Record<string, unknown> = { status: 'Active' };
+    const desigWhere: Record<string, unknown> = { status: 'Active' };
+    const mgrWhere: Record<string, unknown> = { employment_status: 'Active', is_deleted: false };
+    if (branchId) {
+      deptWhere.branch_id = branchId;
+      desigWhere.branch_id = branchId;
+      mgrWhere.branch_id = branchId;
+    }
     const [departments, designations, roles, managers] = await Promise.all([
-      Department.findAll({ where: { status: 'Active' }, order: [['name', 'ASC']] }),
-      Designation.findAll({ where: { status: 'Active' }, order: [['title', 'ASC']] }),
-      Role.findAll({ order: [['name', 'ASC']] }),
+      Department.findAll({ where: deptWhere, order: [['name', 'ASC']] }),
+      Designation.findAll({ where: desigWhere, order: [['title', 'ASC']] }),
+      Role.findAll({ where: { name: { [Op.ne]: ROLES.SUPER_ADMIN } }, order: [['name', 'ASC']] }),
       Employee.findAll({
-        where: { employment_status: 'Active', is_deleted: false },
-        attributes: ['id', 'employee_code', 'full_name', 'department_id', 'designation_id'],
+        where: mgrWhere,
+        attributes: ['id', 'employee_code', 'full_name', 'department_id', 'designation_id', 'branch_id'],
         order: [['full_name', 'ASC']],
       }),
     ]);
@@ -101,6 +145,8 @@ export class EmployeeService {
   public async listEmployees(filters: {
     search?: string;
     departmentId?: number;
+    branchId?: number | null;
+    adminId?: number | null;
     status?: string;
     includeDeleted?: boolean;
     page?: number;
@@ -110,6 +156,8 @@ export class EmployeeService {
     const limit = Math.min(100, Math.max(1, Number(filters.limit) || 20));
     const where: Record<string, unknown> = filters.includeDeleted ? {} : { is_deleted: false };
 
+    if (filters.branchId) where.branch_id = filters.branchId;
+    if (filters.adminId) where.admin_id = filters.adminId;
     if (filters.departmentId) where.department_id = filters.departmentId;
     if (filters.status && filters.status !== 'All') where.employment_status = filters.status;
     if (filters.search) {
@@ -121,16 +169,20 @@ export class EmployeeService {
       ];
     }
 
+    const superAdminRole = await Role.findOne({ where: { name: ROLES.SUPER_ADMIN } });
+
     const { rows, count } = await Employee.findAndCountAll({
       where,
       attributes: { exclude: ['salary'] },
       include: [
+        { model: Branch, as: 'branch', attributes: ['id', 'branch_code', 'name', 'office_location', 'city', 'state', 'timezone'] },
         { model: Department, as: 'department' },
         { model: Designation, as: 'designation' },
         {
           model: User,
           as: 'user',
-          attributes: ['id', 'email', 'role_id', 'dashboard_access', 'is_active', 'last_login_at'],
+          attributes: ['id', 'email', 'role_id', 'branch_id', 'dashboard_access', 'is_active', 'last_login_at'],
+          where: superAdminRole ? { role_id: { [Op.ne]: superAdminRole.id } } : undefined,
           include: [{ model: Role, as: 'role', attributes: ['id', 'name'] }],
         },
         { model: Employee, as: 'reportingManager', attributes: ['id', 'full_name', 'employee_code'] },
@@ -146,22 +198,24 @@ export class EmployeeService {
     };
   }
 
-  public async getEmployeeById(id: number, includeSalary = false) {
+  public async getEmployeeById(id: number, includeSalary = false, branchIdScope?: number | null) {
     const emp = await Employee.findByPk(id, {
       attributes: includeSalary ? undefined : { exclude: ['salary'] },
       include: [
+        { model: Branch, as: 'branch', include: [{ model: BranchTiming, as: 'timings' }] },
         { model: Department, as: 'department' },
         { model: Designation, as: 'designation' },
         {
           model: User,
           as: 'user',
-          attributes: ['id', 'email', 'role_id', 'dashboard_access', 'is_active', 'last_login_at'],
+          attributes: ['id', 'email', 'role_id', 'branch_id', 'dashboard_access', 'is_active', 'last_login_at'],
           include: [{ model: Role, as: 'role', attributes: ['id', 'name'] }],
         },
         { model: Employee, as: 'reportingManager', attributes: ['id', 'full_name', 'employee_code'] },
       ],
     });
     if (!emp) throw new AppError('Employee not found.', 404);
+    this.ensureEmployeeBranchScope(emp, branchIdScope);
     return emp;
   }
 
@@ -247,23 +301,34 @@ export class EmployeeService {
       employeeCode = `GW-EMP-${1001 + employeeCount + Math.floor(Math.random() * 50)}`;
     }
 
-    // Resolve Department by ID or exact name
+    // Resolve Creator Branch & Logged-in Admin Reporting Manager
+    const creatorCtx = await this.resolveCreatorBranchContext(adminUserId);
+
+    // Resolve Department by ID or exact name within creator's branch first
     let resolvedDeptId = dto.department_id ?? null;
     if (!resolvedDeptId && dto.department_name?.trim()) {
-      const dept = await Department.findOne({ where: { name: dto.department_name.trim() } });
+      const dept =
+        (creatorCtx.branchId
+          ? await Department.findOne({ where: { name: dto.department_name.trim(), branch_id: creatorCtx.branchId } })
+          : null) ||
+        (await Department.findOne({ where: { name: dto.department_name.trim() } }));
       if (!dept) {
         throw new AppError(`Department "${dto.department_name}" does not exist.`, 400);
       }
       resolvedDeptId = dept.id;
     }
 
-    // Resolve Designation by ID or exact title (within department if provided)
+    // Resolve Designation by ID or exact title (within branch & department if provided)
     let resolvedDesigId = dto.designation_id ?? null;
     if (!resolvedDesigId && dto.designation_title?.trim()) {
       const desigWhere: Record<string, unknown> = { title: dto.designation_title.trim() };
       if (resolvedDeptId) desigWhere.department_id = resolvedDeptId;
+      if (creatorCtx.branchId) desigWhere.branch_id = creatorCtx.branchId;
       let desig = await Designation.findOne({ where: desigWhere });
       if (!desig && resolvedDeptId) {
+        desig = await Designation.findOne({ where: { title: dto.designation_title.trim(), department_id: resolvedDeptId } });
+      }
+      if (!desig) {
         desig = await Designation.findOne({ where: { title: dto.designation_title.trim() } });
       }
       if (!desig) {
@@ -280,13 +345,23 @@ export class EmployeeService {
     } else {
       role = await Role.findOne({ where: { name: 'Employee' } });
     }
-    if (!role) throw new AppError('Invalid role selected.', 400);
+    if (!role || role.name === ROLES.SUPER_ADMIN) {
+      throw new AppError('Invalid role selected.', 400);
+    }
+    if (ADMIN_ROLES.includes(role.name) && role.name !== ROLES.SUPER_ADMIN) {
+      const creator = await User.findByPk(adminUserId, {
+        include: [{ model: Role, as: 'role', attributes: ['name'] }],
+      });
+      const creatorRole = creator?.get('role') as Role | undefined;
+      if (creatorRole?.name !== ROLES.SUPER_ADMIN) {
+        throw new AppError('Only a Super Admin can create Admin accounts.', 403);
+      }
+    }
 
     const passwordHash = await hashPassword(rawPassword as string);
-    const resolvedReportingManagerId = await this.resolveReportingManagerId(
-      dto.reporting_manager_type,
-      dto.reporting_manager_id
-    );
+    // Strict Enterprise Rule: Logged-in Admin is ALWAYS the automatic Reporting Manager
+    const resolvedReportingManagerId = creatorCtx.managerEmpId;
+    const resolvedReportingManagerName = creatorCtx.managerName;
 
     const empStatus = dto.employment_status || 'Active';
     const isUserActive =
@@ -306,6 +381,8 @@ export class EmployeeService {
           email,
           password_hash: passwordHash,
           role_id: role!.id,
+          branch_id: creatorCtx.branchId,
+          created_by_user_id: adminUserId,
           dashboard_access: dto.dashboard_access || (role!.name === 'Admin' ? 'both' : 'employee'),
           is_active: isUserActive,
         },
@@ -328,6 +405,11 @@ export class EmployeeService {
           department_id: resolvedDeptId,
           designation_id: resolvedDesigId,
           reporting_manager_id: resolvedReportingManagerId,
+          reporting_manager_name: resolvedReportingManagerName,
+          branch_id: creatorCtx.branchId,
+          admin_id: adminUserId,
+          office_location: creatorCtx.officeLocation,
+          timezone: creatorCtx.timezone,
           date_of_birth: dto.date_of_birth || null,
           joining_date: dto.joining_date || getTodayDateString(),
           employment_type: normalizeEmpType(dto.employment_type),
@@ -380,6 +462,9 @@ export class EmployeeService {
       action: 'CREATE_EMPLOYEE',
       entityType: 'Employee',
       entityId: result.employee.id,
+      module: 'Employee Management',
+      affectedRecord: `${result.employee.full_name} (${result.employee.employee_code})`,
+      branchId: creatorCtx.branchId,
       newValues: { employee_code: result.employee.employee_code, email, role: result.roleName },
     });
 
@@ -387,11 +472,12 @@ export class EmployeeService {
       'System',
       'Employee Added',
       `${result.employee.full_name} (${result.employee.employee_code}) joined as ${result.roleName}.`,
-      '/employees'
+      '/employees',
+      creatorCtx.branchId
     );
 
     const fullEmp = await this.getEmployeeById(result.employee.id);
-    emitHrmsSync('employee', 'CREATED', { employeeId: result.employee.id });
+    emitHrmsSync('employee', 'CREATED', { employeeId: result.employee.id, branchId: creatorCtx.branchId });
     return {
       employee: fullEmp,
       generatedCredentials: {
@@ -400,9 +486,35 @@ export class EmployeeService {
     };
   }
 
-  public async updateEmployee(id: number, updates: Partial<CreateEmployeeDTO> & { is_active?: boolean }, adminUserId: number) {
+  public async updateEmployee(
+    id: number,
+    updates: Partial<CreateEmployeeDTO> & { is_active?: boolean },
+    adminUserId: number,
+    branchIdScope?: number | null
+  ) {
     const emp = await Employee.findByPk(id, { include: [{ model: User, as: 'user' }] });
     if (!emp) throw new AppError('Employee not found.', 404);
+    this.ensureEmployeeBranchScope(emp, branchIdScope);
+
+    const user = await User.findByPk(emp.user_id);
+    const targetRole = user ? await Role.findByPk(user.role_id) : null;
+    let requestedRole: Role | null = null;
+    if (updates.role_id !== undefined) {
+      requestedRole = await Role.findByPk(updates.role_id);
+    } else if (updates.role_name) {
+      requestedRole = await Role.findOne({ where: { name: updates.role_name } });
+    }
+    if ((updates.role_id !== undefined || updates.role_name) && !requestedRole) {
+      throw new AppError('Invalid role selected.', 400);
+    }
+    if (
+      requestedRole &&
+      (requestedRole.name === ROLES.SUPER_ADMIN ||
+        (requestedRole.name === ROLES.ADMIN && targetRole?.name !== ROLES.ADMIN) ||
+        (targetRole?.name === ROLES.ADMIN && requestedRole.name !== ROLES.ADMIN))
+    ) {
+      throw new AppError('Admin and Super Admin accounts must be managed through the Super Admin module.', 403);
+    }
 
     const oldSnapshot = emp.toJSON();
     if (updates.first_name !== undefined) emp.first_name = updates.first_name.trim();
@@ -424,10 +536,33 @@ export class EmployeeService {
       emp.phone = updates.phone;
     }
 
-    if (updates.department_id !== undefined) {
+    if (targetRole?.name === ROLES.ADMIN) {
+      if (updates.department_id !== undefined && Number(updates.department_id) !== Number(emp.department_id)) {
+        const requestedDepartment =
+          updates.department_id === null ? null : await Department.findByPk(updates.department_id);
+        if (requestedDepartment?.name !== 'Administration') {
+          throw new AppError('An Admin must remain in the Administration department.', 400);
+        }
+      }
+      if (updates.department_name?.trim() && updates.department_name.trim() !== 'Administration') {
+        throw new AppError('An Admin must remain in the Administration department.', 400);
+      }
+      const adminDepartment =
+        (emp.branch_id
+          ? await Department.findOne({ where: { name: 'Administration', branch_id: emp.branch_id } })
+          : null) || (await Department.findOne({ where: { name: 'Administration' } }));
+      if (!adminDepartment) {
+        throw new AppError('Administration department could not be found for this Admin.', 500);
+      }
+      emp.department_id = adminDepartment.id;
+    } else if (updates.department_id !== undefined) {
       emp.department_id = updates.department_id;
     } else if (updates.department_name?.trim()) {
-      const dept = await Department.findOne({ where: { name: updates.department_name.trim() } });
+      const dept =
+        (emp.branch_id
+          ? await Department.findOne({ where: { name: updates.department_name.trim(), branch_id: emp.branch_id } })
+          : null) ||
+        (await Department.findOne({ where: { name: updates.department_name.trim() } }));
       if (!dept) {
         throw new AppError(`Department "${updates.department_name}" does not exist.`, 400);
       }
@@ -439,6 +574,7 @@ export class EmployeeService {
     } else if (updates.designation_title?.trim()) {
       const desigWhere: Record<string, unknown> = { title: updates.designation_title.trim() };
       if (emp.department_id) desigWhere.department_id = emp.department_id;
+      if (emp.branch_id) desigWhere.branch_id = emp.branch_id;
       let desig = await Designation.findOne({ where: desigWhere });
       if (!desig && emp.department_id) {
         desig = await Designation.findOne({ where: { title: updates.designation_title.trim() } });
@@ -486,8 +622,6 @@ export class EmployeeService {
       emp.profile_picture = saveBase64Image(pic);
     }
 
-    const user = await User.findByPk(emp.user_id);
-
     if (updates.company_email !== undefined) {
       const emailErr = validateCompanyEmailFormat(updates.company_email);
       if (emailErr) {
@@ -517,13 +651,7 @@ export class EmployeeService {
       await departmentService.purgeTeamLeadForEmployee(emp.id);
     }
     if (user) {
-      if (updates.role_id !== undefined) {
-        user.role_id = updates.role_id;
-      } else if (updates.role_name) {
-        const role = await Role.findOne({ where: { name: updates.role_name } });
-        if (!role) throw new AppError('Invalid role selected.', 400);
-        user.role_id = role.id;
-      }
+      if (requestedRole) user.role_id = requestedRole.id;
       if (updates.dashboard_access !== undefined) user.dashboard_access = updates.dashboard_access;
       if (updates.is_active !== undefined) user.is_active = updates.is_active;
       else if (updates.dashboard_access_enabled !== undefined) {
@@ -545,11 +673,17 @@ export class EmployeeService {
       await user.save();
     }
 
+    if (emp.branch_id) {
+      await this.ensureEmployeeBranchScope(emp, emp.branch_id);
+    }
     await auditLogService.log({
       userId: adminUserId,
       action: 'UPDATE_EMPLOYEE',
       entityType: 'Employee',
       entityId: emp.id,
+      module: 'Employee Management',
+      affectedRecord: `${emp.full_name} (${emp.employee_code})`,
+      branchId: emp.branch_id ?? null,
       oldValues: { department_id: oldSnapshot.department_id, designation_id: oldSnapshot.designation_id, status: oldSnapshot.employment_status },
       newValues: { department_id: emp.department_id, designation_id: emp.designation_id, status: emp.employment_status },
     });
@@ -558,16 +692,18 @@ export class EmployeeService {
       'System',
       'Employee Updated',
       `${emp.full_name} (${emp.employee_code}) details were updated.`,
-      '/employees'
+      '/employees',
+      emp.branch_id
     );
 
-    emitHrmsSync('employee', 'UPDATED', { employeeId: emp.id });
+    emitHrmsSync('employee', 'UPDATED', { employeeId: emp.id, branchId: emp.branch_id });
     return this.getEmployeeById(emp.id);
   }
 
-  public async activateEmployee(id: number, adminUserId: number) {
+  public async activateEmployee(id: number, adminUserId: number, branchIdScope?: number | null) {
     const emp = await Employee.findOne({ where: { id, is_deleted: false } });
     if (!emp) throw new AppError('Employee not found.', 404);
+    this.ensureEmployeeBranchScope(emp, branchIdScope);
 
     emp.employment_status = 'Active';
     emp.inactivity_reason = null;
@@ -600,22 +736,29 @@ export class EmployeeService {
       action: 'ACTIVATE_EMPLOYEE',
       entityType: 'Employee',
       entityId: emp.id,
+      module: 'Employee Management',
+      affectedRecord: `${emp.full_name} (${emp.employee_code})`,
+      branchId: emp.branch_id ?? null,
+      oldValues: { employment_status: 'Inactive' },
+      newValues: { employment_status: 'Active' },
     });
 
     await notificationService.notifyAdmins(
       'System',
       'Employee Activated',
       `${emp.full_name} (${emp.employee_code}) was activated.`,
-      '/employees'
+      '/employees',
+      emp.branch_id
     );
 
-    emitHrmsSync('employee', 'UPDATED', { employeeId: emp.id });
+    emitHrmsSync('employee', 'UPDATED', { employeeId: emp.id, branchId: emp.branch_id });
     return this.getEmployeeById(emp.id);
   }
 
-  public async deactivateEmployee(id: number, reason: string, adminUserId: number) {
+  public async deactivateEmployee(id: number, reason: string, adminUserId: number, branchIdScope?: number | null) {
     const emp = await Employee.findOne({ where: { id, is_deleted: false } });
     if (!emp) throw new AppError('Employee not found.', 404);
+    this.ensureEmployeeBranchScope(emp, branchIdScope);
 
     emp.employment_status = 'Inactive';
     emp.inactivity_reason = reason?.trim() || 'Deactivated';
@@ -643,23 +786,29 @@ export class EmployeeService {
       action: 'DEACTIVATE_EMPLOYEE',
       entityType: 'Employee',
       entityId: emp.id,
-      newValues: { reason: emp.inactivity_reason },
+      module: 'Employee Management',
+      affectedRecord: `${emp.full_name} (${emp.employee_code})`,
+      branchId: emp.branch_id ?? null,
+      oldValues: { employment_status: 'Active' },
+      newValues: { employment_status: 'Inactive', reason: emp.inactivity_reason },
     });
 
     await notificationService.notifyAdmins(
       'System',
       'Employee Deactivated',
       `${emp.full_name} (${emp.employee_code}) was deactivated (${emp.inactivity_reason}).`,
-      '/employees'
+      '/employees',
+      emp.branch_id
     );
 
-    emitHrmsSync('employee', 'UPDATED', { employeeId: emp.id });
+    emitHrmsSync('employee', 'UPDATED', { employeeId: emp.id, branchId: emp.branch_id });
     return this.getEmployeeById(emp.id);
   }
 
-  public async toggleDashboardAccess(id: number, enabled: boolean, adminUserId: number) {
+  public async toggleDashboardAccess(id: number, enabled: boolean, adminUserId: number, branchIdScope?: number | null) {
     const emp = await Employee.findOne({ where: { id, is_deleted: false } });
     if (!emp) throw new AppError('Employee not found.', 404);
+    this.ensureEmployeeBranchScope(emp, branchIdScope);
 
     const user = await User.findByPk(emp.user_id);
     if (!user) throw new AppError('Associated user account not found.', 404);
@@ -676,10 +825,13 @@ export class EmployeeService {
       action: enabled ? 'GRANT_DASHBOARD_ACCESS' : 'REVOKE_DASHBOARD_ACCESS',
       entityType: 'Employee',
       entityId: emp.id,
+      module: 'Employee Security',
+      affectedRecord: `${emp.full_name} (${emp.employee_code})`,
+      branchId: emp.branch_id ?? null,
       newValues: { dashboardAccessEnabled: Boolean(enabled) },
     });
 
-    emitHrmsSync('employee', 'UPDATED', { employeeId: emp.id });
+    emitHrmsSync('employee', 'UPDATED', { employeeId: emp.id, branchId: emp.branch_id });
     return this.getEmployeeById(emp.id);
   }
 
@@ -687,10 +839,12 @@ export class EmployeeService {
     id: number,
     newPassword: string | undefined,
     adminUserId: number,
-    confirmPassword?: string
+    confirmPassword?: string,
+    branchIdScope?: number | null
   ) {
     const emp = await Employee.findOne({ where: { id, is_deleted: false } });
     if (!emp) throw new AppError('Employee not found.', 404);
+    this.ensureEmployeeBranchScope(emp, branchIdScope);
 
     const passErr = validateStrongPassword(newPassword);
     if (passErr) {
@@ -710,16 +864,20 @@ export class EmployeeService {
       action: 'RESET_EMPLOYEE_PASSWORD',
       entityType: 'Employee',
       entityId: emp.id,
+      module: 'Employee Security',
+      affectedRecord: `${emp.full_name} (${emp.employee_code})`,
+      branchId: emp.branch_id ?? null,
     });
 
     await notificationService.notifyAdmins(
       'System',
       'Password Reset',
       `Password was reset for ${emp.full_name} (${emp.employee_code}).`,
-      '/employees'
+      '/employees',
+      emp.branch_id
     );
 
-    emitHrmsSync('employee', 'PASSWORD_RESET', { employeeId: emp.id });
+    emitHrmsSync('employee', 'PASSWORD_RESET', { employeeId: emp.id, branchId: emp.branch_id });
 
     return {
       employeeId: emp.id,
@@ -728,9 +886,10 @@ export class EmployeeService {
     };
   }
 
-  public async softDeleteEmployee(id: number, adminUserId: number) {
+  public async softDeleteEmployee(id: number, adminUserId: number, branchIdScope?: number | null) {
     const emp = await Employee.findByPk(id);
     if (!emp) throw new AppError('Employee not found.', 404);
+    this.ensureEmployeeBranchScope(emp, branchIdScope);
     if (emp.user_id === adminUserId) {
       throw new AppError('You cannot permanently delete your own logged-in admin account.', 400);
     }
@@ -738,6 +897,7 @@ export class EmployeeService {
     const fullName = emp.full_name;
     const empCode = emp.employee_code;
     const deptId = emp.department_id;
+    const branchId = emp.branch_id ?? null;
     const targetUserId = emp.user_id;
 
     await sequelize.transaction(async (t) => {
@@ -828,6 +988,7 @@ export class EmployeeService {
       await WorkUpdate.destroy({ where: { employee_id: id }, transaction: t });
       await PerformanceReview.destroy({ where: { employee_id: id }, transaction: t });
       await ProfileUpdateRequest.destroy({ where: { employee_id: id }, transaction: t });
+      await EmployeeTransfer.destroy({ where: { employee_id: id }, transaction: t });
       await EmployeeHistory.destroy({ where: { employee_id: id }, transaction: t });
       await TeamMember.destroy({ where: { employee_id: id }, transaction: t });
       await Notification.destroy({
@@ -844,6 +1005,9 @@ export class EmployeeService {
       action: 'DELETE_EMPLOYEE_PERMANENT',
       entityType: 'Employee',
       entityId: id,
+      module: 'Employee Management',
+      affectedRecord: `${fullName} (${empCode})`,
+      branchId,
       oldValues: { full_name: fullName, employee_code: empCode },
     });
 
@@ -851,17 +1015,19 @@ export class EmployeeService {
       'System',
       'Employee Permanently Deleted',
       `${fullName} (${empCode}) was permanently removed from the system.`,
-      '/employees'
+      '/employees',
+      branchId
     );
 
-    emitHrmsSync('employee', 'DELETED', { employeeId: id, departmentId: deptId });
-    emitHrmsSync('department', 'EMPLOYEE_DELETED', { employeeId: id, departmentId: deptId });
+    emitHrmsSync('employee', 'DELETED', { employeeId: id, departmentId: deptId, branchId });
+    emitHrmsSync('department', 'EMPLOYEE_DELETED', { employeeId: id, departmentId: deptId, branchId });
     return { deleted: true, employeeId: id };
   }
 
-  public async restoreEmployee(id: number, adminUserId: number) {
+  public async restoreEmployee(id: number, adminUserId: number, branchIdScope?: number | null) {
     const emp = await Employee.findOne({ where: { id, is_deleted: true } });
     if (!emp) throw new AppError('Deleted employee not found.', 404);
+    this.ensureEmployeeBranchScope(emp, branchIdScope);
 
     emp.is_deleted = false;
     emp.deleted_at = null;
@@ -888,16 +1054,18 @@ export class EmployeeService {
       action: 'RESTORE_EMPLOYEE',
       entityType: 'Employee',
       entityId: emp.id,
+      branchId: emp.branch_id ?? null,
     });
 
     await notificationService.notifyAdmins(
       'System',
       'Employee Restored',
       `${emp.full_name} (${emp.employee_code}) was restored.`,
-      '/employees'
+      '/employees',
+      emp.branch_id
     );
 
-    emitHrmsSync('employee', 'RESTORED', { employeeId: emp.id });
+    emitHrmsSync('employee', 'RESTORED', { employeeId: emp.id, branchId: emp.branch_id });
     return this.getEmployeeById(emp.id);
   }
 
@@ -905,18 +1073,19 @@ export class EmployeeService {
     ids: number[],
     action: 'activate' | 'deactivate' | 'delete' | 'enableAccess' | 'disableAccess',
     adminUserId: number,
-    reason?: string
+    reason?: string,
+    branchIdScope?: number | null
   ) {
     if (!Array.isArray(ids) || ids.length === 0) {
       throw new AppError('At least one employee ID is required for bulk actions.', 400);
     }
     const processed: number[] = [];
     for (const empId of ids) {
-      if (action === 'activate') await this.activateEmployee(empId, adminUserId);
-      else if (action === 'deactivate') await this.deactivateEmployee(empId, reason || 'Deactivated', adminUserId);
-      else if (action === 'delete') await this.softDeleteEmployee(empId, adminUserId);
-      else if (action === 'enableAccess') await this.toggleDashboardAccess(empId, true, adminUserId);
-      else if (action === 'disableAccess') await this.toggleDashboardAccess(empId, false, adminUserId);
+      if (action === 'activate') await this.activateEmployee(empId, adminUserId, branchIdScope);
+      else if (action === 'deactivate') await this.deactivateEmployee(empId, reason || 'Deactivated', adminUserId, branchIdScope);
+      else if (action === 'delete') await this.softDeleteEmployee(empId, adminUserId, branchIdScope);
+      else if (action === 'enableAccess') await this.toggleDashboardAccess(empId, true, adminUserId, branchIdScope);
+      else if (action === 'disableAccess') await this.toggleDashboardAccess(empId, false, adminUserId, branchIdScope);
       else throw new AppError(`Unsupported bulk action: ${action}`, 400);
       processed.push(empId);
     }
@@ -927,25 +1096,43 @@ export class EmployeeService {
     const today = getTodayDateString();
     const currentYear = new Date().getFullYear();
     const now = new Date();
-
     const officeNow = getOfficeDateParts(now);
 
-    // Ensure auto-absent rule is reflected if current time >= 11:00 AM on a working day
+    const empRecord = await Employee.findByPk(employeeId, { attributes: ['id', 'branch_id', 'department_id'] });
+    const branchTiming = empRecord?.branch_id
+      ? await BranchTiming.findOne({ where: { branch_id: empRecord.branch_id } })
+      : null;
+    const absentTimeStr = branchTiming?.absent_time || '11:00';
+    const absentMinutesThreshold = parseTimeToMinutes(absentTimeStr);
+
+    // Ensure auto-absent rule is reflected using the employee's branch absent time
     let todayAttendance = await Attendance.findOne({ where: { employee_id: employeeId, date: today } });
-    if (!todayAttendance && (officeNow.hour > 11 || (officeNow.hour === 11 && officeNow.minute >= 0))) {
+    if (!todayAttendance && officeNow.minutesOfDay >= absentMinutesThreshold) {
       let weekendDays = [0, 6];
       try {
-        const weekendSetting = await Setting.findOne({ where: { key: 'weekend_days' } });
-        if (weekendSetting?.value) {
-          const parsed = JSON.parse(weekendSetting.value);
+        if (branchTiming?.weekend_days) {
+          const parsed = JSON.parse(branchTiming.weekend_days);
           if (Array.isArray(parsed)) weekendDays = parsed;
+        } else {
+          const weekendSetting = await Setting.findOne({ where: { key: 'weekend_days' } });
+          if (weekendSetting?.value) {
+            const parsed = JSON.parse(weekendSetting.value);
+            if (Array.isArray(parsed)) weekendDays = parsed;
+          }
         }
       } catch {
         // Fallback to Sat/Sun
       }
 
       if (!isWeekend(today, weekendDays)) {
-        const holiday = await Holiday.findOne({ where: { date: today } });
+        const holiday = await Holiday.findOne({
+          where: {
+            date: today,
+            ...(empRecord?.branch_id
+              ? { [Op.or]: [{ branch_id: null }, { branch_id: empRecord.branch_id }] }
+              : {}),
+          },
+        });
         const approvedLeave = await LeaveRequest.findOne({
           where: {
             employee_id: employeeId,
@@ -1136,6 +1323,7 @@ export class EmployeeService {
         pendingWorkUpdatesCount,
       },
       todayAttendance: serializedTodayAttendance,
+      officeTimezone: OFFICE_TIMEZONE,
       todayTasks: pendingTasks.slice(0, 6),
       leaveOverview: {
         balances: leaveBalances,
@@ -1151,8 +1339,24 @@ export class EmployeeService {
     };
   }
 
-  public async getAdminDashboardOverview() {
+  public async getAdminDashboardOverview(branchId?: number | null) {
     const today = getTodayDateString();
+    const empWhere: Record<string, unknown> = { is_deleted: false };
+    const activeEmpWhere: Record<string, unknown> = { employment_status: 'Active', is_deleted: false };
+    if (branchId) {
+      empWhere.branch_id = branchId;
+      activeEmpWhere.branch_id = branchId;
+    }
+
+    const branchEmployees = await Employee.findAll({
+      where: empWhere,
+      attributes: ['id', 'employment_status'],
+    });
+    const branchEmpIds = branchEmployees.map((e) => e.id);
+    const hasScopedIds = branchId ? branchEmpIds : null;
+    const empScopeFilter = hasScopedIds ? { employee_id: hasScopedIds } : {};
+    const taskScopeFilter = hasScopedIds ? { assigned_to: hasScopedIds } : {};
+
     const [
       totalEmployees,
       activeEmployees,
@@ -1171,19 +1375,37 @@ export class EmployeeService {
       recentAnnouncements,
       employeesWithDob,
     ] = await Promise.all([
-      Employee.count({ where: { is_deleted: false } }),
-      Employee.count({ where: { employment_status: 'Active', is_deleted: false } }),
-      Attendance.count({ where: { date: today, status: { [Op.in]: ['Present', 'Late', 'Half Day'] } } }),
-      Attendance.count({ where: { date: today, status: 'Late' } }),
-      Attendance.count({ where: { date: today, status: 'On Leave' } }),
-      LeaveRequest.count({ where: { status: 'Pending' } }),
-      AttendanceCorrection.count({ where: { status: 'Pending' } }),
-      WorkUpdate.count({ where: { status: 'Pending Review' } }),
-      ProfileUpdateRequest.count({ where: { status: 'Pending' } }),
-      Task.count(),
-      Task.count({ where: { status: 'Completed' } }),
+      Employee.count({ where: empWhere }),
+      Employee.count({ where: activeEmpWhere }),
+      hasScopedIds && hasScopedIds.length === 0
+        ? Promise.resolve(0)
+        : Attendance.count({ where: { ...empScopeFilter, date: today, status: { [Op.in]: ['Present', 'Late', 'Half Day'] } } }),
+      hasScopedIds && hasScopedIds.length === 0
+        ? Promise.resolve(0)
+        : Attendance.count({ where: { ...empScopeFilter, date: today, status: 'Late' } }),
+      hasScopedIds && hasScopedIds.length === 0
+        ? Promise.resolve(0)
+        : Attendance.count({ where: { ...empScopeFilter, date: today, status: 'On Leave' } }),
+      hasScopedIds && hasScopedIds.length === 0
+        ? Promise.resolve(0)
+        : LeaveRequest.count({ where: { ...empScopeFilter, status: 'Pending' } }),
+      hasScopedIds && hasScopedIds.length === 0
+        ? Promise.resolve(0)
+        : AttendanceCorrection.count({ where: { ...empScopeFilter, status: 'Pending' } }),
+      hasScopedIds && hasScopedIds.length === 0
+        ? Promise.resolve(0)
+        : WorkUpdate.count({ where: { ...empScopeFilter, status: 'Pending Review' } }),
+      hasScopedIds && hasScopedIds.length === 0
+        ? Promise.resolve(0)
+        : ProfileUpdateRequest.count({ where: { ...empScopeFilter, status: 'Pending' } }),
+      hasScopedIds && hasScopedIds.length === 0
+        ? Promise.resolve(0)
+        : Task.count({ where: taskScopeFilter }),
+      hasScopedIds && hasScopedIds.length === 0
+        ? Promise.resolve(0)
+        : Task.count({ where: { ...taskScopeFilter, status: 'Completed' } }),
       Employee.findAll({
-        where: { is_deleted: false },
+        where: empWhere,
         attributes: { exclude: ['salary'] },
         include: [
           { model: Department, as: 'department', attributes: ['id', 'name'] },
@@ -1192,23 +1414,30 @@ export class EmployeeService {
         order: [['createdAt', 'DESC']],
         limit: 5,
       }),
-      LeaveRequest.findAll({
-        where: { status: 'Pending' },
-        include: [
-          { model: Employee, as: 'employee', attributes: ['id', 'full_name', 'employee_code'] },
-          { model: LeaveType, as: 'leaveType', attributes: ['id', 'name', 'code'] },
-        ],
-        order: [['createdAt', 'DESC']],
-        limit: 5,
+      hasScopedIds && hasScopedIds.length === 0
+        ? Promise.resolve([])
+        : LeaveRequest.findAll({
+            where: { ...empScopeFilter, status: 'Pending' },
+            include: [
+              { model: Employee, as: 'employee', attributes: ['id', 'full_name', 'employee_code'] },
+              { model: LeaveType, as: 'leaveType', attributes: ['id', 'name', 'code'] },
+            ],
+            order: [['createdAt', 'DESC']],
+            limit: 5,
+          }),
+      Holiday.findOne({
+        where: {
+          date: today,
+          ...(branchId ? { [Op.or]: [{ branch_id: null }, { branch_id: branchId }] } : {}),
+        },
       }),
-      Holiday.findOne({ where: { date: today } }),
       Announcement.findAll({
         where: { status: 'Published' },
         order: [['published_at', 'DESC']],
         limit: 5,
       }).catch(() => []),
       Employee.findAll({
-        where: { employment_status: 'Active', is_deleted: false, date_of_birth: { [Op.ne]: null } },
+        where: { ...activeEmpWhere, date_of_birth: { [Op.ne]: null } },
         attributes: ['id', 'full_name', 'date_of_birth'],
         include: [{ model: Department, as: 'department', attributes: ['id', 'name'] }],
         limit: 20,

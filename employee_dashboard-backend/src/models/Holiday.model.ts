@@ -2,6 +2,7 @@ import { Model, DataTypes, Sequelize, Optional } from 'sequelize';
 
 export interface HolidayAttributes {
   id: number;
+  branch_id?: number | null;
   name: string;
   date: string;
   type: 'National' | 'Festival' | 'Company' | 'Optional';
@@ -14,7 +15,7 @@ export interface HolidayAttributes {
 
 export type HolidayCreationAttributes = Optional<
   HolidayAttributes,
-  'id' | 'type' | 'description' | 'is_optional'
+  'id' | 'branch_id' | 'type' | 'description' | 'is_optional'
 >;
 
 export class Holiday
@@ -22,6 +23,7 @@ export class Holiday
   implements HolidayAttributes
 {
   public id!: number;
+  public branch_id?: number | null;
   public name!: string;
   public date!: string;
   public type!: 'National' | 'Festival' | 'Company' | 'Optional';
@@ -35,8 +37,9 @@ export class Holiday
     Holiday.init(
       {
         id: { type: DataTypes.INTEGER, autoIncrement: true, primaryKey: true },
+        branch_id: { type: DataTypes.INTEGER, allowNull: true },
         name: { type: DataTypes.STRING(150), allowNull: false },
-        date: { type: DataTypes.DATEONLY, allowNull: false, unique: true },
+        date: { type: DataTypes.DATEONLY, allowNull: false },
         type: {
           type: DataTypes.ENUM('National', 'Festival', 'Company', 'Optional'),
           allowNull: false,

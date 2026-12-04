@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import leaveService from '../../services/leave.service';
 import { sendSuccess } from '../../utils/apiResponse.util';
+import { getBranchScope } from '../../middlewares/role.middleware';
 
 export class LeaveController {
   public async getLeaveTypes(_req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -96,10 +97,12 @@ export class LeaveController {
 
   public async adminListLeaves(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      const scope = getBranchScope(req.user, req.query.branchId as string | undefined);
       const data = await leaveService.adminListLeaveRequests({
         status: req.query.status as string | undefined,
         departmentId: req.query.departmentId ? Number(req.query.departmentId) : undefined,
         employeeId: req.query.employeeId ? Number(req.query.employeeId) : undefined,
+        branchId: scope.branchId,
       });
       sendSuccess(res, data, 'Leave requests retrieved');
     } catch (error) {
@@ -109,10 +112,13 @@ export class LeaveController {
 
   public async approveLeave(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      const scope = getBranchScope(req.user);
       const result = await leaveService.reviewLeaveRequest(
         Number(req.params.id),
         req.user!.userId,
-        'Approved'
+        'Approved',
+        undefined,
+        scope.branchId
       );
       sendSuccess(res, result, 'Leave request approved');
     } catch (error) {
@@ -122,11 +128,13 @@ export class LeaveController {
 
   public async rejectLeave(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      const scope = getBranchScope(req.user);
       const result = await leaveService.reviewLeaveRequest(
         Number(req.params.id),
         req.user!.userId,
         'Rejected',
-        req.body?.rejection_reason
+        req.body?.rejection_reason,
+        scope.branchId
       );
       sendSuccess(res, result, 'Leave request rejected');
     } catch (error) {
@@ -151,10 +159,12 @@ export class LeaveController {
 
   public async revokeLeave(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      const scope = getBranchScope(req.user);
       const result = await leaveService.adminRevokeLeave(
         Number(req.params.id),
         req.user!.userId,
-        req.body?.reason
+        req.body?.reason,
+        scope.branchId
       );
       sendSuccess(res, result, 'Approved leave cancelled and balance restored');
     } catch (error) {

@@ -1,10 +1,37 @@
 import { Request, Response, NextFunction } from 'express';
 import attendanceService from '../../services/attendance.service';
 import { sendSuccess } from '../../utils/apiResponse.util';
+import { getBranchScope } from '../../middlewares/role.middleware';
+import { AppError } from '../../utils/appError.util';
+import { ROLES } from '../../constants/roles.constants';
 
 export class AttendanceController {
+  public async punch(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const user = req.user!;
+      if (user.role !== ROLES.EMPLOYEE || !user.employeeId) {
+        throw new AppError('Only employees can record their own punches.', 403);
+      }
+      const record = await attendanceService.punch(user.employeeId, user.userId, req.body?.event, req.ip, req.body?.date);
+      const message = {
+        'morning-in': 'Morning Clock-In completed successfully.',
+        'afternoon-in': 'Afternoon Clock-In completed successfully.',
+        'afternoon-out': 'Afternoon Clock-Out completed successfully.',
+        'evening-out': 'Attendance completed successfully.',
+      }[req.body.event as string];
+      sendSuccess(res, record, message);
+    } catch (error) {
+      next(error);
+    }
+  }
+
   public async clockIn(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      if (req.user!.role === ROLES.EMPLOYEE) {
+        const record = await attendanceService.punch(req.user!.employeeId!, req.user!.userId, 'morning-in', req.ip, req.body?.date, req.body?.notes);
+        sendSuccess(res, record, 'Morning Clock-In completed successfully.', 201);
+        return;
+      }
       const record = await attendanceService.clockIn(
         req.user!.employeeId!,
         req.user!.userId,
@@ -19,6 +46,11 @@ export class AttendanceController {
 
   public async clockOut(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      if (req.user!.role === ROLES.EMPLOYEE) {
+        const record = await attendanceService.punch(req.user!.employeeId!, req.user!.userId, 'evening-out', req.ip, req.body?.date, req.body?.notes);
+        sendSuccess(res, record, 'Attendance completed successfully.');
+        return;
+      }
       const record = await attendanceService.clockOut(
         req.user!.employeeId!,
         req.user!.userId,
@@ -112,8 +144,10 @@ export class AttendanceController {
   public async exportAdminAttendancePdf(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const source = req.method === 'GET' ? req.query : req.body || {};
+      const scope = getBranchScope(req.user, source.branchId as string | undefined);
       const { buffer, filename } = await attendanceService.exportAdminAttendancePdf(
         {
+          branchId: scope.branchId,
           date: source.date as string | undefined,
           startDate: source.startDate as string | undefined,
           endDate: source.endDate as string | undefined,
@@ -138,7 +172,9 @@ export class AttendanceController {
 
   public async adminReport(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      const scope = getBranchScope(req.user, req.query.branchId as string | undefined);
       const data = await attendanceService.buildAdminAttendanceReport({
+        branchId: scope.branchId,
         date: req.query.date as string | undefined,
         startDate: req.query.startDate as string | undefined,
         endDate: req.query.endDate as string | undefined,
@@ -159,7 +195,9 @@ export class AttendanceController {
 
   public async adminList(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      const scope = getBranchScope(req.user, req.query.branchId as string | undefined);
       const data = await attendanceService.adminListAttendance({
+        branchId: scope.branchId,
         date: req.query.date as string | undefined,
         startDate: req.query.startDate as string | undefined,
         endDate: req.query.endDate as string | undefined,
@@ -177,13 +215,18 @@ export class AttendanceController {
 
   public async adminDirectCorrect(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const record = await attendanceService.adminDirectCorrect(req.user!.userId, {
-        employeeId: Number(req.body.employee_id || req.body.employeeId),
-        date: req.body.date,
-        loginTime: req.body.login_time || req.body.loginTime,
-        logoutTime: req.body.logout_time || req.body.logoutTime,
-        reason: req.body.reason || 'Admin direct correction',
-      });
+      const scope = getBranchScope(req.user);
+      const record = await attendanceService.adminDirectCorrect(
+        req.user!.userId,
+        {
+          employeeId: Number(req.body.employee_id || req.body.employeeId),
+          date: req.body.date,
+          loginTime: req.body.login_time || req.body.loginTime,
+          logoutTime: req.body.logout_time || req.body.logoutTime,
+          reason: req.body.reason || 'Admin direct correction',
+        },
+        scope.branchId
+      );
       sendSuccess(res, record, 'Attendance corrected successfully in database');
     } catch (error) {
       next(error);
