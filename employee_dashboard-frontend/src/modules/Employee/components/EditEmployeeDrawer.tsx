@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { X, Edit2, Building, ShieldCheck, CheckCircle2 } from 'lucide-react';
 import {
   DEPARTMENTS,
@@ -50,36 +50,44 @@ export const EditEmployeeDrawer: React.FC<EditEmployeeDrawerProps> = ({
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  useEffect(() => {
-    if (employee && isOpen) {
-      setFirstName(employee.firstName || '');
-      setLastName(employee.lastName || '');
-      setGender(employee.gender || 'Male');
-      setMobileNumber(employee.mobileNumber || '');
-      setPersonalEmail(employee.personalEmail || '');
-      setAddress(employee.address || '');
-      setCompanyEmail(employee.companyEmail || '');
+  const initializedKeyRef = useRef<string | null>(null);
 
-      setDepartment(
-        (DEPARTMENTS.includes(employee.department as DepartmentType)
-          ? employee.department
-          : 'Software Development') as DepartmentType
-      );
-      setDesignation(employee.designation || '');
-      setReportingManagerId(employee.reportingManagerId ? 'Admin' : '');
-      setEmploymentType(employee.employmentType || 'Full-time');
-      setRole(employee.role || 'Employee');
-      setStatus(employee.status || 'Active');
-      setDashboardAccess(employee.dashboardAccess);
-      setTouched({
-        firstName: true,
-        lastName: true,
-        mobileNumber: true,
-        personalEmail: true,
-        companyEmail: true,
-      });
-      setIsSubmitting(false);
+  useEffect(() => {
+    if (!isOpen || !employee) {
+      initializedKeyRef.current = null;
+      return;
     }
+    const key = String(employee.id || employee.employeeId || '');
+    if (initializedKeyRef.current === key) return;
+    initializedKeyRef.current = key;
+
+    setFirstName(employee.firstName || '');
+    setLastName(employee.lastName || '');
+    setGender(employee.gender || 'Male');
+    setMobileNumber(employee.mobileNumber || '');
+    setPersonalEmail(employee.personalEmail || '');
+    setAddress(employee.address || '');
+    setCompanyEmail(employee.companyEmail || '');
+
+    setDepartment(
+      (DEPARTMENTS.includes(employee.department as DepartmentType)
+        ? employee.department
+        : 'Software Development') as DepartmentType
+    );
+    setDesignation(employee.designation || '');
+    setReportingManagerId(employee.reportingManagerId ? 'Admin' : '');
+    setEmploymentType(employee.employmentType || 'Full-time');
+    setRole(employee.role || 'Employee');
+    setStatus(employee.status || 'Active');
+    setDashboardAccess(employee.dashboardAccess);
+    setTouched({
+      firstName: true,
+      lastName: true,
+      mobileNumber: true,
+      personalEmail: true,
+      companyEmail: true,
+    });
+    setIsSubmitting(false);
   }, [employee, isOpen]);
 
   // Dynamic designations from designationService
@@ -186,6 +194,7 @@ export const EditEmployeeDrawer: React.FC<EditEmployeeDrawerProps> = ({
             </p>
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition"
           >
@@ -194,7 +203,18 @@ export const EditEmployeeDrawer: React.FC<EditEmployeeDrawerProps> = ({
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-6">
+        <form
+          onSubmit={handleSubmit}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              const tag = (e.target as HTMLElement | null)?.tagName;
+              if (tag === 'INPUT' || tag === 'SELECT') {
+                e.preventDefault();
+              }
+            }
+          }}
+          className="flex-1 overflow-y-auto p-6 space-y-6"
+        >
           {/* Read-only system notice */}
           <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-blue-900">
             <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />

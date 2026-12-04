@@ -1,20 +1,39 @@
 import { DepartmentType } from '../types/employee.types';
-import { DESIGNATIONS_BY_DEPARTMENT } from '../constants/employee.constants';
+import { DEPARTMENTS, DESIGNATIONS_BY_DEPARTMENT } from '../constants/employee.constants';
 import employeeService from './employee.service';
 import notificationService from '../../Notifications/services/notification.service';
+import hrmsApi from '../../../services/hrmsApi.service';
+import { getStoredToken, extractApiError } from '../../../api/apiClient';
 
 const DESIGNATIONS_STORAGE_KEY = 'ems_designations_matrix_v1';
 
+export interface BackendDesignationRecord {
+  id: number;
+  title: string;
+  departmentId: number | null;
+  department: DepartmentType;
+}
+
 type Listener = (designations: Record<DepartmentType, string[]>) => void;
+
+const buildEmptyMatrix = (): Record<DepartmentType, string[]> => ({
+  'Software Development': [],
+  'Digital Marketing': [],
+  Sales: [],
+  Administration: [],
+});
 
 class DesignationService {
   private designations: Record<DepartmentType, string[]> = {
     'Software Development': [...DESIGNATIONS_BY_DEPARTMENT['Software Development']],
     'Digital Marketing': [...DESIGNATIONS_BY_DEPARTMENT['Digital Marketing']],
-    'Sales': [...DESIGNATIONS_BY_DEPARTMENT['Sales']],
-    'Administration': [...DESIGNATIONS_BY_DEPARTMENT['Administration']],
+    Sales: [...DESIGNATIONS_BY_DEPARTMENT['Sales']],
+    Administration: [...DESIGNATIONS_BY_DEPARTMENT['Administration']],
   };
 
+  private backendRecords: BackendDesignationRecord[] = [];
+  private departmentIdMap: Partial<Record<DepartmentType, number>> = {};
+  private syncedFromServer = false;
   private listeners: Set<Listener> = new Set();
 
   constructor() {
@@ -44,7 +63,7 @@ class DesignationService {
         }
       }
     } catch (e) {
-      console.error('Failed to load designations from storage', e);
+      console.error('Failed to load designations from cache', e);
     }
   }
 
@@ -53,7 +72,7 @@ class DesignationService {
       localStorage.setItem(DESIGNATIONS_STORAGE_KEY, JSON.stringify(this.designations));
       this.notifyListeners();
     } catch (e) {
-      console.error('Failed to persist designations to storage', e);
+      console.error('Failed to persist designations cache', e);
     }
   }
 
@@ -73,13 +92,95 @@ class DesignationService {
     });
   }
 
+  /**
+   * Synchronize all designations directly from MySQL (/departments/designations).
+   * DB is the single source of truth — deleted rows never return from cache.
+   */
+  public async syncFromBackend(): Promise<Record<DepartmentType, string[]>> {
+    if (!getStoredToken()) return this.getDesignations();
+
+    try {
+      const [apiDepts, apiDesignations] = await Promise.all([
+        hrmsApi.listDepartments().catch(() => []),
+        hrmsApi.listDesignations(),
+      ]);
+
+      const deptIdToName = new Map<number, DepartmentType>();
+      if (Array.isArray(apiDepts)) {
+        const nextDeptMap: Partial<Record<DepartmentType, number>> = {};
+        apiDepts.forEach((d: any) => {
+          const name = String(d.name || '') as DepartmentType;
+          const id = Number(d.id);
+          if (name && Number.isFinite(id)) {
+            deptIdToName.set(id, name);
+            nextDeptMap[name] = id;
+          }
+        });
+        this.departmentIdMap = nextDeptMap;
+      }
+
+      if (Array.isArray(apiDesignations)) {
+        const matrix = buildEmptyMatrix();
+        const records: BackendDesignationRecord[] = [];
+
+        apiDesignations.forEach((row: any) => {
+          const id = Number(row.id);
+          const title = String(row.title || '').trim();
+          if (!title) return;
+
+          const deptId = row.department_id ? Number(row.department_id) : null;
+          const deptName = (
+            row.department?.name ||
+            (deptId ? deptIdToName.get(deptId) : undefined) ||
+            'Software Development'
+          ) as DepartmentType;
+
+          if (!matrix[deptName]) {
+            matrix[deptName] = [];
+          }
+          if (!matrix[deptName].includes(title)) {
+            matrix[deptName].push(title);
+          }
+          if (Number.isFinite(id)) {
+            records.push({
+              id,
+              title,
+              departmentId: deptId,
+              department: deptName,
+            });
+          }
+        });
+
+        this.designations = matrix;
+        this.backendRecords = records;
+        this.syncedFromServer = true;
+        this.saveToStorage();
+      }
+    } catch (err) {
+      console.warn('Failed to sync designations from backend:', err);
+    }
+
+    return this.getDesignations();
+  }
+
+  private findRecord(department: DepartmentType, title: string): BackendDesignationRecord | undefined {
+    const clean = title.trim().toLowerCase();
+    return this.backendRecords.find(
+      (r) => r.department === department && r.title.trim().toLowerCase() === clean
+    );
+  }
+
   public getDesignations(): Record<DepartmentType, string[]> {
-    return {
-      'Software Development': [...(this.designations['Software Development'] || [])],
-      'Digital Marketing': [...(this.designations['Digital Marketing'] || [])],
-      Sales: [...(this.designations['Sales'] || [])],
-      Administration: [...(this.designations['Administration'] || [])],
-    };
+    const result: Record<string, string[]> = {};
+    DEPARTMENTS.forEach((dept) => {
+      result[dept] = [...(this.designations[dept] || [])];
+    });
+    Object.keys(this.designations).forEach((dept) => {
+      if (!result[dept]) {
+        result[dept] = [...(this.designations[dept as DepartmentType] || [])];
+      }
+    });
+    return result as Record<DepartmentType, string[]>;
   }
 
   public getByDepartment(department: DepartmentType): string[] {
@@ -94,6 +195,126 @@ class DesignationService {
       });
     });
     return all;
+  }
+
+  public async addDesignationOnBackend(
+    department: DepartmentType,
+    title: string
+  ): Promise<{ success: boolean; message?: string }> {
+    const cleanTitle = title.trim();
+    if (!cleanTitle) {
+      return { success: false, message: 'Designation title cannot be empty.' };
+    }
+
+    if (!getStoredToken()) {
+      return this.addDesignation(department, cleanTitle);
+    }
+
+    try {
+      if (!this.syncedFromServer || !this.departmentIdMap[department]) {
+        await this.syncFromBackend();
+      }
+      const departmentId = this.departmentIdMap[department];
+      await hrmsApi.createDesignation({
+        title: cleanTitle,
+        department_id: departmentId ?? null,
+      });
+      await this.syncFromBackend();
+      window.dispatchEvent(
+        new CustomEvent('gw:hrms-sync', { detail: { module: 'department', action: 'DESIGNATION_CREATED' } })
+      );
+      return { success: true };
+    } catch (err) {
+      return {
+        success: false,
+        message: extractApiError(err, `Failed to add "${cleanTitle}" in ${department}.`),
+      };
+    }
+  }
+
+  public async updateDesignationOnBackend(
+    department: DepartmentType,
+    oldTitle: string,
+    newTitle: string
+  ): Promise<{ success: boolean; message?: string; affectedCount?: number }> {
+    const cleanNewTitle = newTitle.trim();
+    if (!cleanNewTitle) {
+      return { success: false, message: 'Designation title cannot be empty.' };
+    }
+    if (oldTitle === cleanNewTitle) {
+      return { success: true, affectedCount: 0 };
+    }
+
+    if (!getStoredToken()) {
+      return this.updateDesignation(department, oldTitle, cleanNewTitle);
+    }
+
+    try {
+      let record = this.findRecord(department, oldTitle);
+      if (!record) {
+        await this.syncFromBackend();
+        record = this.findRecord(department, oldTitle);
+      }
+      if (!record) {
+        return { success: false, message: `Designation "${oldTitle}" not found in database.` };
+      }
+
+      await hrmsApi.updateDesignation(record.id, { title: cleanNewTitle });
+      await Promise.all([this.syncFromBackend(), employeeService.syncFromBackend().catch(() => [])]);
+      window.dispatchEvent(
+        new CustomEvent('gw:hrms-sync', { detail: { module: 'department', action: 'DESIGNATION_UPDATED' } })
+      );
+
+      const affectedCount = employeeService
+        .getEmployees()
+        .filter((e) => e.department === department && e.designation === cleanNewTitle).length;
+      return { success: true, affectedCount };
+    } catch (err) {
+      return {
+        success: false,
+        message: extractApiError(err, `Failed to rename "${oldTitle}".`),
+      };
+    }
+  }
+
+  public async deleteDesignationOnBackend(
+    department: DepartmentType,
+    title: string,
+    reassignTo?: string
+  ): Promise<{ success: boolean; message?: string; affectedCount?: number }> {
+    if (!getStoredToken()) {
+      return this.deleteDesignation(department, title, reassignTo);
+    }
+
+    try {
+      let record = this.findRecord(department, title);
+      if (!record) {
+        await this.syncFromBackend();
+        record = this.findRecord(department, title);
+      }
+      if (!record) {
+        return { success: false, message: `"${title}" was not found in database.` };
+      }
+
+      const replacementRecord = reassignTo ? this.findRecord(department, reassignTo) : undefined;
+      const result = await hrmsApi.deleteDesignation(record.id, replacementRecord?.id);
+
+      await Promise.all([this.syncFromBackend(), employeeService.syncFromBackend().catch(() => [])]);
+      window.dispatchEvent(
+        new CustomEvent('gw:hrms-sync', { detail: { module: 'department', action: 'DESIGNATION_DELETED' } })
+      );
+      window.dispatchEvent(new Event('gw:notifications-updated'));
+
+      return {
+        success: true,
+        affectedCount: Number(result?.reassignedCount || 0),
+      };
+    } catch (err) {
+      return {
+        success: false,
+        message: extractApiError(err, `Cannot delete "${title}".`),
+      };
+    }
   }
 
   public addDesignation(
@@ -151,7 +372,6 @@ class DesignationService {
     this.designations[department] = currentList.map((d) => (d === oldTitle ? cleanNewTitle : d));
     this.saveToStorage();
 
-    // Automatically update all employee records that hold oldTitle in department
     const affectedCount = employeeService.batchUpdateDesignation(department, oldTitle, cleanNewTitle);
 
     notificationService.addNotification({
@@ -178,11 +398,6 @@ class DesignationService {
       return { success: false, message: `"${title}" not found in ${department}.` };
     }
 
-    if (currentList.length <= 1) {
-      return { success: false, message: `Cannot delete the only remaining designation in ${department}.` };
-    }
-
-    // Check affected employees
     const employees = employeeService.getEmployees();
     const assignedEmployees = employees.filter(
       (e) => e.department === department && e.designation === title

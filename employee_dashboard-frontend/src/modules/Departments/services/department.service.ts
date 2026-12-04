@@ -59,8 +59,13 @@ class DepartmentService {
     try {
       await employeeService.syncFromBackend().catch(() => {});
       const apiDepts = await hrmsApi.listDepartments();
-      if (!Array.isArray(apiDepts) || apiDepts.length === 0) {
+      if (!Array.isArray(apiDepts)) {
         return this.getDepartments();
+      }
+      if (apiDepts.length === 0) {
+        localStorage.setItem(DEPARTMENTS_STORAGE_KEY, JSON.stringify([]));
+        this.notifyListeners();
+        return [];
       }
 
       const existing = this.readStoredDepartments();
@@ -578,6 +583,18 @@ class DepartmentService {
    */
   public async fetchDepartmentsFromApi() {
     return hrmsApi.listDepartments();
+  }
+
+  public async updateDepartmentOnBackend(id: number, payload: Record<string, unknown>) {
+    const res = await hrmsApi.updateDepartment(id, payload);
+    await this.syncFromBackend();
+    return res;
+  }
+
+  public async deleteDepartmentOnBackend(id: number) {
+    const res = await hrmsApi.deleteDepartment(id);
+    await this.syncFromBackend();
+    return res;
   }
 
   public async assignTeamLeadOnBackend(departmentId: number, employeeId: number) {

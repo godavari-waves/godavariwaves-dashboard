@@ -10,8 +10,12 @@ import {
   LeaveBalance,
   LeaveRequest,
   Attendance,
+  AttendanceLog,
   Task,
+  TaskAssignment,
+  TaskUpdate,
   WorkUpdate,
+  PerformanceReview,
   Announcement,
   CalendarEvent,
   Holiday,
@@ -19,11 +23,15 @@ import {
   EmployeeHistory,
   AttendanceCorrection,
   ProfileUpdateRequest,
+  TeamMember,
+  LeaveConflict,
+  AuditLog,
   Setting,
 } from '../models';
 import { AppError } from '../utils/appError.util';
 import { hashPassword } from '../utils/password.util';
 import { getOfficeDateParts, getTodayDateString, isWeekend } from '../utils/dateUtils.util';
+import { ADMIN_ROLES } from '../constants/roles.constants';
 import {
   validateCompanyEmailFormat,
   validatePersonalEmailFormat,
@@ -94,12 +102,13 @@ export class EmployeeService {
     search?: string;
     departmentId?: number;
     status?: string;
+    includeDeleted?: boolean;
     page?: number;
     limit?: number;
   }) {
     const page = Math.max(1, Number(filters.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(filters.limit) || 20));
-    const where: Record<string, unknown> = { is_deleted: false };
+    const where: Record<string, unknown> = filters.includeDeleted ? {} : { is_deleted: false };
 
     if (filters.departmentId) where.department_id = filters.departmentId;
     if (filters.status && filters.status !== 'All') where.employment_status = filters.status;
@@ -359,16 +368,27 @@ export class EmployeeService {
         { transaction: t }
       );
 
-      return { employee, user };
+      return { employee, user, roleName: role!.name };
     });
+
+    if ((ADMIN_ROLES as readonly string[]).includes(result.roleName)) {
+      await notificationService.syncAdminNotificationHistory(result.user.id);
+    }
 
     await auditLogService.log({
       userId: adminUserId,
       action: 'CREATE_EMPLOYEE',
       entityType: 'Employee',
       entityId: result.employee.id,
-      newValues: { employee_code: result.employee.employee_code, email },
+      newValues: { employee_code: result.employee.employee_code, email, role: result.roleName },
     });
+
+    await notificationService.notifyAdmins(
+      'System',
+      'Employee Added',
+      `${result.employee.full_name} (${result.employee.employee_code}) joined as ${result.roleName}.`,
+      '/employees'
+    );
 
     const fullEmp = await this.getEmployeeById(result.employee.id);
     emitHrmsSync('employee', 'CREATED', { employeeId: result.employee.id });
@@ -534,6 +554,13 @@ export class EmployeeService {
       newValues: { department_id: emp.department_id, designation_id: emp.designation_id, status: emp.employment_status },
     });
 
+    await notificationService.notifyAdmins(
+      'System',
+      'Employee Updated',
+      `${emp.full_name} (${emp.employee_code}) details were updated.`,
+      '/employees'
+    );
+
     emitHrmsSync('employee', 'UPDATED', { employeeId: emp.id });
     return this.getEmployeeById(emp.id);
   }
@@ -575,6 +602,13 @@ export class EmployeeService {
       entityId: emp.id,
     });
 
+    await notificationService.notifyAdmins(
+      'System',
+      'Employee Activated',
+      `${emp.full_name} (${emp.employee_code}) was activated.`,
+      '/employees'
+    );
+
     emitHrmsSync('employee', 'UPDATED', { employeeId: emp.id });
     return this.getEmployeeById(emp.id);
   }
@@ -588,7 +622,7 @@ export class EmployeeService {
     await emp.save();
 
     await User.update(
-      { is_active: false, refresh_token_hash: null },
+      { is_active: false, refresh_token_hash: null, active_session_id: null },
       { where: { id: emp.user_id } }
     );
 
@@ -612,6 +646,13 @@ export class EmployeeService {
       newValues: { reason: emp.inactivity_reason },
     });
 
+    await notificationService.notifyAdmins(
+      'System',
+      'Employee Deactivated',
+      `${emp.full_name} (${emp.employee_code}) was deactivated (${emp.inactivity_reason}).`,
+      '/employees'
+    );
+
     emitHrmsSync('employee', 'UPDATED', { employeeId: emp.id });
     return this.getEmployeeById(emp.id);
   }
@@ -624,7 +665,10 @@ export class EmployeeService {
     if (!user) throw new AppError('Associated user account not found.', 404);
 
     user.is_active = Boolean(enabled);
-    if (!enabled) user.refresh_token_hash = null;
+    if (!enabled) {
+      user.refresh_token_hash = null;
+      user.active_session_id = null;
+    }
     await user.save();
 
     await auditLogService.log({
@@ -657,7 +701,7 @@ export class EmployeeService {
     }
 
     await User.update(
-      { password_hash: await hashPassword(newPassword as string), refresh_token_hash: null },
+      { password_hash: await hashPassword(newPassword as string), refresh_token_hash: null, active_session_id: null },
       { where: { id: emp.user_id } }
     );
 
@@ -668,6 +712,15 @@ export class EmployeeService {
       entityId: emp.id,
     });
 
+    await notificationService.notifyAdmins(
+      'System',
+      'Password Reset',
+      `Password was reset for ${emp.full_name} (${emp.employee_code}).`,
+      '/employees'
+    );
+
+    emitHrmsSync('employee', 'PASSWORD_RESET', { employeeId: emp.id });
+
     return {
       employeeId: emp.id,
       email: emp.company_email,
@@ -676,29 +729,176 @@ export class EmployeeService {
   }
 
   public async softDeleteEmployee(id: number, adminUserId: number) {
-    const emp = await Employee.findOne({ where: { id, is_deleted: false } });
+    const emp = await Employee.findByPk(id);
     if (!emp) throw new AppError('Employee not found.', 404);
+    if (emp.user_id === adminUserId) {
+      throw new AppError('You cannot permanently delete your own logged-in admin account.', 400);
+    }
 
-    emp.is_deleted = true;
-    emp.deleted_at = new Date();
-    emp.employment_status = 'Terminated';
-    await emp.save();
+    const fullName = emp.full_name;
+    const empCode = emp.employee_code;
+    const deptId = emp.department_id;
+    const targetUserId = emp.user_id;
 
-    await User.update(
-      { is_active: false, refresh_token_hash: null },
-      { where: { id: emp.user_id } }
-    );
-    await departmentService.purgeTeamLeadForEmployee(emp.id);
+    await sequelize.transaction(async (t) => {
+      await Employee.update(
+        { reporting_manager_id: null },
+        { where: { reporting_manager_id: id }, transaction: t }
+      );
+      await AuditLog.update({ user_id: null }, { where: { user_id: targetUserId }, transaction: t });
+      await AttendanceCorrection.update(
+        { reviewed_by: null },
+        { where: { reviewed_by: targetUserId }, transaction: t }
+      );
+      await LeaveRequest.update(
+        { reviewed_by: null },
+        { where: { reviewed_by: targetUserId }, transaction: t }
+      );
+      await WorkUpdate.update(
+        { reviewed_by: null },
+        { where: { reviewed_by: targetUserId }, transaction: t }
+      );
+      await ProfileUpdateRequest.update(
+        { reviewed_by: null },
+        { where: { reviewed_by: targetUserId }, transaction: t }
+      );
+      await LeaveConflict.update(
+        { resolved_by: null },
+        { where: { resolved_by: targetUserId }, transaction: t }
+      );
+      await CalendarEvent.update(
+        { created_by: null },
+        { where: { created_by: targetUserId }, transaction: t }
+      );
+
+      await Announcement.update(
+        { created_by: adminUserId },
+        { where: { created_by: targetUserId }, transaction: t }
+      );
+      await Task.update(
+        { assigned_by: adminUserId },
+        { where: { assigned_by: targetUserId }, transaction: t }
+      );
+      await PerformanceReview.update(
+        { reviewer_id: adminUserId },
+        { where: { reviewer_id: targetUserId }, transaction: t }
+      );
+
+      const empTasks = await Task.findAll({
+        where: { assigned_to: id },
+        attributes: ['id'],
+        transaction: t,
+      });
+      const empTaskIds = empTasks.map((tk) => tk.id);
+      if (empTaskIds.length > 0) {
+        await TaskUpdate.destroy({ where: { task_id: { [Op.in]: empTaskIds } }, transaction: t });
+        await TaskAssignment.destroy({ where: { task_id: { [Op.in]: empTaskIds } }, transaction: t });
+      }
+      await TaskUpdate.destroy({ where: { employee_id: id }, transaction: t });
+      await TaskAssignment.destroy({ where: { employee_id: id }, transaction: t });
+      await Task.destroy({ where: { assigned_to: id }, transaction: t });
+
+      await AttendanceLog.destroy({ where: { employee_id: id }, transaction: t });
+      await AttendanceCorrection.destroy({ where: { employee_id: id }, transaction: t });
+      await Attendance.destroy({ where: { employee_id: id }, transaction: t });
+
+      const empLeaves = await LeaveRequest.findAll({
+        where: { employee_id: id },
+        attributes: ['id'],
+        transaction: t,
+      });
+      const empLeaveIds = empLeaves.map((lr) => lr.id);
+      await LeaveConflict.destroy({
+        where: {
+          [Op.or]: [
+            { conflicting_employee_id: id },
+            ...(empLeaveIds.length
+              ? [
+                  { leave_request_id: { [Op.in]: empLeaveIds } },
+                  { existing_leave_request_id: { [Op.in]: empLeaveIds } },
+                ]
+              : []),
+          ],
+        },
+        transaction: t,
+      });
+      await LeaveRequest.destroy({ where: { employee_id: id }, transaction: t });
+      await LeaveBalance.destroy({ where: { employee_id: id }, transaction: t });
+
+      await WorkUpdate.destroy({ where: { employee_id: id }, transaction: t });
+      await PerformanceReview.destroy({ where: { employee_id: id }, transaction: t });
+      await ProfileUpdateRequest.destroy({ where: { employee_id: id }, transaction: t });
+      await EmployeeHistory.destroy({ where: { employee_id: id }, transaction: t });
+      await TeamMember.destroy({ where: { employee_id: id }, transaction: t });
+      await Notification.destroy({
+        where: { [Op.or]: [{ employee_id: id }, { user_id: targetUserId }] },
+        transaction: t,
+      });
+
+      await emp.destroy({ transaction: t });
+      await User.destroy({ where: { id: targetUserId }, transaction: t });
+    });
 
     await auditLogService.log({
       userId: adminUserId,
-      action: 'SOFT_DELETE_EMPLOYEE',
+      action: 'DELETE_EMPLOYEE_PERMANENT',
+      entityType: 'Employee',
+      entityId: id,
+      oldValues: { full_name: fullName, employee_code: empCode },
+    });
+
+    await notificationService.notifyAdmins(
+      'System',
+      'Employee Permanently Deleted',
+      `${fullName} (${empCode}) was permanently removed from the system.`,
+      '/employees'
+    );
+
+    emitHrmsSync('employee', 'DELETED', { employeeId: id, departmentId: deptId });
+    emitHrmsSync('department', 'EMPLOYEE_DELETED', { employeeId: id, departmentId: deptId });
+    return { deleted: true, employeeId: id };
+  }
+
+  public async restoreEmployee(id: number, adminUserId: number) {
+    const emp = await Employee.findOne({ where: { id, is_deleted: true } });
+    if (!emp) throw new AppError('Deleted employee not found.', 404);
+
+    emp.is_deleted = false;
+    emp.deleted_at = null;
+    emp.employment_status = 'Active';
+    emp.inactivity_reason = null;
+    await emp.save();
+
+    await User.update(
+      { is_active: true },
+      { where: { id: emp.user_id } }
+    );
+
+    await EmployeeHistory.create({
+      employee_id: emp.id,
+      event_type: 'StatusChanged',
+      title: 'Employee Account Restored',
+      description: 'Soft-deleted employee record restored by Admin.',
+      new_value: 'Active',
+      performed_by: adminUserId,
+    });
+
+    await auditLogService.log({
+      userId: adminUserId,
+      action: 'RESTORE_EMPLOYEE',
       entityType: 'Employee',
       entityId: emp.id,
     });
 
-    emitHrmsSync('employee', 'DELETED', { employeeId: emp.id });
-    return { deleted: true, employeeId: emp.id };
+    await notificationService.notifyAdmins(
+      'System',
+      'Employee Restored',
+      `${emp.full_name} (${emp.employee_code}) was restored.`,
+      '/employees'
+    );
+
+    emitHrmsSync('employee', 'RESTORED', { employeeId: emp.id });
+    return this.getEmployeeById(emp.id);
   }
 
   public async bulkAction(

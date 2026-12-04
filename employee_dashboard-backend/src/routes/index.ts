@@ -18,6 +18,7 @@ import notificationRoutes from './notification.routes';
 import historyRoutes from './history.routes';
 import profileRoutes from './profile.routes';
 import settingsRoutes from './settings.routes';
+import reportRoutes from './report.routes';
 
 const router = Router();
 
@@ -65,5 +66,6 @@ router.use('/notifications', notificationRoutes);
 router.use('/history', historyRoutes);
 router.use('/profile', profileRoutes);
 router.use('/settings', settingsRoutes);
+router.use('/reports', reportRoutes);
 
 export default router;

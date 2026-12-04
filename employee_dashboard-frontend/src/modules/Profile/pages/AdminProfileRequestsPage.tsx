@@ -19,6 +19,7 @@ import AdminLayout from '../../../layouts/AdminLayout/AdminLayout';
 import profileService, { getFieldDisplayName } from '../services/profile.service';
 import type { ProfileRequestStatus, ProfileUpdateRequest } from '../types/profile.types';
 import { getAssetUrl } from '../../../config/env.config';
+import { useLiveSync } from '../../../hooks/useLiveSync';
 
 const statusBadgeStyles: Record<ProfileRequestStatus, string> = {
   Pending: 'bg-amber-50 text-amber-700 ring-amber-200',
@@ -69,9 +70,8 @@ function AdminProfileRequestsPage() {
     }
   }, []);
 
-  useEffect(() => {
-    fetchRequests();
-  }, [fetchRequests]);
+  const syncRequests = useCallback(() => fetchRequests(false), [fetchRequests]);
+  useLiveSync(syncRequests);
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     setFeedback({ message, type });

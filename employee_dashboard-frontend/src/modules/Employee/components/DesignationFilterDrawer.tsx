@@ -63,12 +63,15 @@ export const DesignationFilterDrawer: React.FC<DesignationFilterDrawerProps> = (
     reassignTo: string;
   } | null>(null);
 
-  // Subscribe to designation changes
+  // Subscribe to designation changes and fetch fresh DB records when drawer opens
   useEffect(() => {
+    if (isOpen) {
+      void designationService.syncFromBackend().then(setDesignationsByDept);
+    }
     return designationService.subscribe((updated) => {
       setDesignationsByDept(updated);
     });
-  }, []);
+  }, [isOpen]);
 
   // Filtered designations based on search query
   const filteredDepartments = useMemo(() => {
@@ -95,14 +98,14 @@ export const DesignationFilterDrawer: React.FC<DesignationFilterDrawerProps> = (
     setIsAddModalOpen(true);
   };
 
-  const handleConfirmAdd = (e: React.FormEvent) => {
+  const handleConfirmAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim()) {
       setAddError('Please enter a designation title.');
       return;
     }
 
-    const res = designationService.addDesignation(addDept, newTitle.trim());
+    const res = await designationService.addDesignationOnBackend(addDept, newTitle.trim());
     if (!res.success) {
       setAddError(res.message || 'Failed to add designation.');
       return;
@@ -129,7 +132,7 @@ export const DesignationFilterDrawer: React.FC<DesignationFilterDrawerProps> = (
     });
   };
 
-  const handleSaveEdit = (e: React.MouseEvent) => {
+  const handleSaveEdit = async (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!editingTarget) return;
 
@@ -144,7 +147,7 @@ export const DesignationFilterDrawer: React.FC<DesignationFilterDrawerProps> = (
       return;
     }
 
-    const res = designationService.updateDesignation(
+    const res = await designationService.updateDesignationOnBackend(
       editingTarget.department,
       editingTarget.oldTitle,
       trimmed
@@ -187,25 +190,25 @@ export const DesignationFilterDrawer: React.FC<DesignationFilterDrawerProps> = (
     });
   };
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!deletingTarget) return;
 
-    const res = designationService.deleteDesignation(
+    const res = await designationService.deleteDesignationOnBackend(
       deletingTarget.department,
       deletingTarget.title,
       deletingTarget.reassignTo
     );
 
     if (!res.success) {
-      onAddToast?.('error', 'Action Failed', res.message || 'Cannot remove designation.');
+      onAddToast?.('error', 'Delete Failed', res.message || 'Cannot permanently delete designation.');
       setDeletingTarget(null);
       return;
     }
 
     onAddToast?.(
-      'info',
-      'Designation Removed',
-      `"${deletingTarget.title}" was removed from ${deletingTarget.department}.${
+      'success',
+      'Designation Deleted',
+      `"${deletingTarget.title}" was permanently deleted from ${deletingTarget.department}.${
         res.affectedCount && res.affectedCount > 0
           ? ` Reassigned ${res.affectedCount} staff to ${deletingTarget.reassignTo}.`
           : ''
@@ -435,16 +438,15 @@ export const DesignationFilterDrawer: React.FC<DesignationFilterDrawerProps> = (
             <button
               type="button"
               onClick={() => {
-                if (window.confirm('Reset all designations back to system default configuration?')) {
-                  designationService.resetToDefaults();
-                  onAddToast?.('info', 'Restored Defaults', 'System designations restored.');
+                void designationService.syncFromBackend().then(() => {
+                  onAddToast?.('info', 'Refreshed', 'Synced designations directly from database.');
                   onEmployeesUpdated?.();
-                }
+                });
               }}
               className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-800 transition"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset Defaults</span>
+              <span>Sync From Database</span>
             </button>
 
             <button

@@ -12,6 +12,7 @@ import {
   UserX,
   Mail,
   ShieldAlert,
+  RotateCcw,
 } from 'lucide-react';
 import { Employee, SortField, SortOrder } from '../types/employee.types';
 import DepartmentBadge from './DepartmentBadge';
@@ -28,6 +29,7 @@ interface EmployeeTableProps {
   onResetPassword: (emp: Employee) => void;
   onToggleStatus: (emp: Employee) => void;
   onDelete: (emp: Employee) => void;
+  onRestore: (emp: Employee) => void;
   onToggleDashboardAccess: (emp: Employee, newAccess: boolean) => void;
   sortField: SortField;
   sortOrder: SortOrder;
@@ -77,6 +79,7 @@ export const EmployeeTable: React.FC<EmployeeTableProps> = ({
   onResetPassword,
   onToggleStatus,
   onDelete,
+  onRestore,
   onToggleDashboardAccess,
   sortField,
   sortOrder,
@@ -330,6 +333,18 @@ export const EmployeeTable: React.FC<EmployeeTableProps> = ({
                           </div>
 
                           <div className="py-1">
+                            {emp.isDeleted && (
+                              <button
+                                onClick={() => {
+                                  onRestore(emp);
+                                  setActiveActionMenuId(null);
+                                }}
+                                className="w-full text-left px-3 py-2 flex items-center gap-2 text-emerald-700 hover:bg-emerald-50 transition"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                Restore Employee
+                              </button>
+                            )}
                             <button
                               onClick={() => {
                                 onDelete(emp);

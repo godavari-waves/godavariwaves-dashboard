@@ -22,10 +22,12 @@ import WorkUpdateSummaryCard from '../components/WorkUpdateSummaryCard';
 import WorkUpdateTable from '../components/WorkUpdateTable';
 import { workUpdateService } from '../services/workUpdate.service';
 import employeeService from '../../Employee/services/employee.service';
-import { formatDateDisplay, formatTime12Hour } from '../../../helpers/attendance.helper';
+import { formatDateDDMMMYYYY, formatDateDisplay, formatTime12Hour } from '../../../helpers/attendance.helper';
+import { downloadCorporatePdf } from '../../../services/exportPdf.service';
+import { extractApiError } from '../../../api/apiClient';
+import { useLiveSync } from '../../../hooks/useLiveSync';
 import type {
   WorkUpdateFilter,
-  WorkUpdateReportType,
   WorkUpdateRow,
   WorkUpdateStatus,
 } from '../types/workUpdate.types';
@@ -112,6 +114,7 @@ function AdminWorkUpdatesPage() {
   const today = localDateString(new Date());
   const [selectedDate, setSelectedDate] = useState(today);
   const [dateRangeMode, setDateRangeMode] = useState<DateRangeMode>('day');
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [rows, setRows] = useState<WorkUpdateRow[]>([]);
   const [todayRows, setTodayRows] = useState<WorkUpdateRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -125,7 +128,6 @@ function AdminWorkUpdatesPage() {
   const [sortDescending, setSortDescending] = useState(true);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
-  const [reportType, setReportType] = useState<WorkUpdateReportType>('daily');
   const [selectedRow, setSelectedRow] = useState<WorkUpdateRow | null>(null);
   const [focusRemark, setFocusRemark] = useState(false);
 
@@ -146,30 +148,21 @@ function AdminWorkUpdatesPage() {
     }
   }, [dateRangeMode, selectedDate]);
 
+  const syncWorkUpdates = useCallback(async () => {
+    await Promise.all([
+      employeeService.syncFromBackend().catch(() => {}),
+      workUpdateService.syncFromBackend().catch(() => {}),
+    ]);
+    refreshData();
+  }, [refreshData]);
+
+  useLiveSync(syncWorkUpdates);
+
   useEffect(() => {
     setLoading(true);
-    void employeeService.syncFromBackend().catch(() => {});
-    void workUpdateService.syncFromBackend().catch(() => {});
     refreshData();
-    const unsubscribe = workUpdateService.subscribe(refreshData);
-    const refreshTimer = window.setInterval(() => {
-      void workUpdateService.syncFromBackend().catch(() => {});
-      refreshData();
-    }, 15000);
-    const onSync = () => {
-      void employeeService.syncFromBackend().catch(() => {});
-      void workUpdateService.syncFromBackend().catch(() => {});
-      refreshData();
-    };
-    window.addEventListener('gw:hrms-sync', onSync);
-    window.addEventListener('storage', refreshData);
-    return () => {
-      unsubscribe();
-      window.clearInterval(refreshTimer);
-      window.removeEventListener('gw:hrms-sync', onSync);
-      window.removeEventListener('storage', refreshData);
-    };
-  }, [refreshData, selectedDate]);
+    return workUpdateService.subscribe(refreshData);
+  }, [refreshData]);
 
   useEffect(() => setPage(1), [activeCardFilter, filters, searchQuery, selectedDate, dateRangeMode]);
 
@@ -261,7 +254,6 @@ function AdminWorkUpdatesPage() {
     setActiveCardFilter('all');
     setSelectedDate(today);
     setDateRangeMode('day');
-    setReportType('daily');
     setSortKey('submitted');
     setSortDescending(true);
   };
@@ -332,24 +324,67 @@ function AdminWorkUpdatesPage() {
     const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = `daily-work-${reportType}-${selectedDate}.csv`;
+    link.download = `daily-work-${selectedDate}.csv`;
     document.body.appendChild(link);
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
   };
 
-  const handleReportTypeChange = (nextType: WorkUpdateReportType) => {
-    setReportType(nextType);
-    if (nextType === 'daily') setDateRangeMode('day');
-    if (nextType === 'monthly') setDateRangeMode('month');
-    if (nextType === 'department') {
-      setSortKey('department');
-      setSortDescending(false);
-    }
-    if (nextType === 'productivity') {
-      setSortKey('progress');
-      setSortDescending(true);
+  const exportPdf = async () => {
+    setExportingPdf(true);
+    try {
+      const submittedCount = filteredRows.filter((row) => Boolean(row.update)).length;
+      const completedCount = filteredRows.filter((row) => row.status === 'Completed').length;
+      const pendingCount = filteredRows.filter((row) => row.status === 'Pending').length;
+      const modeLabel =
+        dateRangeMode === 'day'
+          ? `Date: ${formatDateDDMMMYYYY(selectedDate)}`
+          : dateRangeMode === 'week'
+          ? `This Week (${formatDateDDMMMYYYY(selectedDate)})`
+          : `This Month (${formatDateDDMMMYYYY(selectedDate)})`;
+
+      const filename = await downloadCorporatePdf({
+        reportTitle: 'Daily Work Updates Report',
+        subtitleText: modeLabel,
+        filename: `daily-work-updates-${dateRangeMode}-${selectedDate}.pdf`,
+        summaryLine: [
+          `Total Records: ${filteredRows.length}`,
+          `Submitted: ${submittedCount}`,
+          `Completed: ${completedCount}`,
+          `Pending: ${pendingCount}`,
+        ].join('   |   '),
+        emptyMessage: 'No daily work updates match the selected filters.',
+        columns: [
+          { key: 'employeeId', label: 'Employee ID', width: 56, align: 'left', isBold: true },
+          { key: 'employeeName', label: 'Employee Name', width: 88, align: 'left', isBold: true },
+          { key: 'department', label: 'Department', width: 68, align: 'left' },
+          { key: 'designation', label: 'Designation', width: 72, align: 'left' },
+          { key: 'date', label: 'Date', width: 66, align: 'center' },
+          { key: 'submittedAt', label: 'Submitted', width: 54, align: 'center' },
+          { key: 'logoutTime', label: 'Logout', width: 54, align: 'center' },
+          { key: 'progress', label: 'Progress', width: 48, align: 'right', isBold: true },
+          { key: 'status', label: 'Status', width: 60, align: 'center', isStatus: true },
+          { key: 'summary', label: 'Work Summary', width: 160, align: 'left' },
+        ],
+        rows: filteredRows.map((row) => ({
+          employeeId: row.employee.employeeId,
+          employeeName: `${row.employee.firstName} ${row.employee.lastName}`.trim(),
+          department: row.employee.department,
+          designation: row.employee.designation,
+          date: formatDateDDMMMYYYY(row.date),
+          submittedAt: row.update?.submittedAt ? formatTime12Hour(row.update.submittedAt, '-') : '-',
+          logoutTime: formatTime12Hour(row.logoutTime, '-'),
+          progress: row.update?.progressPercentage !== undefined ? `${row.update.progressPercentage}%` : '-',
+          status: row.status,
+          summary: row.update?.workSummary || '-',
+        })),
+      });
+      showNotice(`Work updates PDF exported (${filename}).`);
+    } catch (err) {
+      showNotice(extractApiError(err, 'Failed to export work updates PDF.'));
+    } finally {
+      setExportingPdf(false);
     }
   };
 
@@ -376,21 +411,6 @@ function AdminWorkUpdatesPage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 shadow-sm">
-              <FileClock className="h-4 w-4 text-blue-600" />
-              Report
-              <select
-                aria-label="Work update report type"
-                className="bg-transparent text-xs font-semibold text-slate-800 outline-none"
-                onChange={(event) => handleReportTypeChange(event.target.value as WorkUpdateReportType)}
-                value={reportType}
-              >
-                <option value="daily">Daily Work Report</option>
-                <option value="department">Department-wise</option>
-                <option value="productivity">Employee Productivity</option>
-                <option value="monthly">Monthly Summary</option>
-              </select>
-            </label>
             <button
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50"
               onClick={exportCsv}
@@ -399,11 +419,13 @@ function AdminWorkUpdatesPage() {
               <Download className="h-3.5 w-3.5" /> Excel CSV
             </button>
             <button
-              className="rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-blue-800"
-              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60"
+              disabled={exportingPdf}
+              onClick={exportPdf}
               type="button"
             >
-              Export PDF / Print
+              <Download className="h-3.5 w-3.5" />
+              {exportingPdf ? 'Exporting PDF...' : 'Export PDF'}
             </button>
           </div>
         </header>

@@ -21,6 +21,15 @@ export class LeaveController {
     }
   }
 
+  public async deleteLeaveType(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const data = await leaveService.deleteLeaveType(Number(req.params.id), req.user!.userId);
+      sendSuccess(res, data, 'Leave type permanently deleted');
+    } catch (error) {
+      next(error);
+    }
+  }
+
   public async previewDuration(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const { start_date, end_date } = req.query as { start_date: string; end_date: string };

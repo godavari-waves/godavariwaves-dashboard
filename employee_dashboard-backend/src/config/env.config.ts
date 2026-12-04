@@ -1,7 +1,8 @@
 import dotenv from 'dotenv';
 import path from 'path';
 
-dotenv.config({ path: path.resolve(process.cwd(), '.env') });
+const envFile = process.env.ENV_FILE || (process.env.NODE_ENV === 'production' ? '.env.production' : '.env');
+dotenv.config({ path: path.resolve(process.cwd(), envFile) });
 
 const parseBool = (val: string | undefined, fallback: boolean): boolean => {
   if (val === undefined || val === '') return fallback;

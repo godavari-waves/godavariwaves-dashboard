@@ -6,7 +6,7 @@ import { apiClient } from '../api/apiClient';
  */
 export const hrmsApi = {
   // Employee Lifecycle & Directory
-  listEmployees: (params?: { search?: string; departmentId?: number; status?: string; page?: number; limit?: number }) =>
+  listEmployees: (params?: { search?: string; departmentId?: number; status?: string; includeDeleted?: boolean; page?: number; limit?: number }) =>
     apiClient.get('/employees', { params }).then((r) => r.data.data),
   getEmployee: (id: number) => apiClient.get(`/employees/${id}`).then((r) => r.data.data),
   createEmployee: (payload: Record<string, unknown>) =>
@@ -23,6 +23,8 @@ export const hrmsApi = {
     apiClient.post(`/employees/${id}/reset-password`, { newPassword, confirmPassword }).then((r) => r.data.data),
   softDeleteEmployee: (id: number) =>
     apiClient.delete(`/employees/${id}`).then((r) => r.data.data),
+  restoreEmployee: (id: number) =>
+    apiClient.patch(`/employees/${id}/restore`).then((r) => r.data.data),
   bulkEmployeeAction: (
     ids: number[],
     action: 'activate' | 'deactivate' | 'delete' | 'enableAccess' | 'disableAccess',
@@ -35,6 +37,8 @@ export const hrmsApi = {
     apiClient.post('/departments', payload).then((r) => r.data.data),
   updateDepartment: (id: number, payload: Record<string, unknown>) =>
     apiClient.put(`/departments/${id}`, payload).then((r) => r.data.data),
+  deleteDepartment: (id: number) =>
+    apiClient.delete(`/departments/${id}`).then((r) => r.data.data),
   assignTeamLead: (departmentId: number, employeeId: number) =>
     apiClient.post(`/departments/${departmentId}/team-leads`, { employee_id: employeeId }).then((r) => r.data.data),
   removeTeamLead: (departmentId: number, employeeId: number) =>
@@ -45,8 +49,10 @@ export const hrmsApi = {
     apiClient.post('/departments/designations', payload).then((r) => r.data.data),
   updateDesignation: (id: number, payload: Record<string, unknown>) =>
     apiClient.put(`/departments/designations/${id}`, payload).then((r) => r.data.data),
-  deleteDesignation: (id: number) =>
-    apiClient.delete(`/departments/designations/${id}`).then((r) => r.data.data),
+  deleteDesignation: (id: number, reassignToId?: number) =>
+    apiClient
+      .delete(`/departments/designations/${id}`, reassignToId ? { data: { reassign_to_id: reassignToId } } : undefined)
+      .then((r) => r.data.data),
 
   // Roles & Granular Permissions
   listRoles: () => apiClient.get('/roles').then((r) => r.data.data),

@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import axios from 'axios';
 import { apiClient, clearAuthTokens, clearHrmsDataCache, getStoredToken, saveAuthTokens } from '../api/apiClient';
 import { AuthUser } from '../types/user.types';
 
@@ -31,10 +32,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       lastSyncRef.current = Date.now();
       const res = await apiClient.get('/auth/me');
       setUser(res.data.data);
-    } catch {
-      clearAuthTokens();
-      clearHrmsDataCache();
-      setUser(null);
+    } catch (err) {
+      const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+      if (status === 401 || status === 403) {
+        clearAuthTokens();
+        clearHrmsDataCache();
+        setUser(null);
+      }
     } finally {
       setLoading(false);
     }
@@ -47,6 +51,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       clearHrmsDataCache();
       setUser(null);
     };
+    const handleSyncImmediate = () => {
+      if (!getStoredToken()) return;
+      void refreshUser();
+    };
     const handleSyncOrFocus = () => {
       if (!getStoredToken()) return;
       if (Date.now() - lastSyncRef.current < 4000) return;
@@ -58,12 +66,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     };
     window.addEventListener('gw:auth-expired', handleExpired);
-    window.addEventListener('gw:hrms-sync', handleSyncOrFocus);
+    window.addEventListener('gw:hrms-sync', handleSyncImmediate);
     window.addEventListener('focus', handleSyncOrFocus);
     document.addEventListener('visibilitychange', handleVisibility);
     return () => {
       window.removeEventListener('gw:auth-expired', handleExpired);
-      window.removeEventListener('gw:hrms-sync', handleSyncOrFocus);
+      window.removeEventListener('gw:hrms-sync', handleSyncImmediate);
       window.removeEventListener('focus', handleSyncOrFocus);
       document.removeEventListener('visibilitychange', handleVisibility);
     };

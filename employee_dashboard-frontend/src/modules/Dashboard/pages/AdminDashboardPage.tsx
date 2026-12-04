@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   UsersRound,
@@ -16,6 +16,7 @@ import StatCard, { type StatCardTone } from '../components/StatCard';
 import { getAdminDashboardData } from '../services/dashboard.service';
 import employeeService from '../../Employee/services/employee.service';
 import type { DashboardMetrics } from '../types/dashboard.types';
+import { useLiveSync } from '../../../hooks/useLiveSync';
 
 function AdminDashboardPage() {
   const navigate = useNavigate();
@@ -23,43 +24,31 @@ function AdminDashboardPage() {
     () => getAdminDashboardData().metrics
   );
 
-  useEffect(() => {
-    let mounted = true;
-    const fetchLiveMetrics = async () => {
-      try {
-        const res = await apiClient.get('/employees/dashboard/admin');
-        const stats = res.data?.data?.stats;
-        if (mounted && stats) {
-          setDashboardMetrics({
-            totalEmployees: Number(stats.totalEmployees || 0),
-            presentToday: Number(stats.presentToday || 0),
-            absentToday: Number(stats.absentToday || 0),
-            lateEmployees: Number(stats.lateToday || 0),
-            employeesOnLeave: Number(stats.employeesOnLeave || 0),
-            pendingLeaveRequests: Number(stats.pendingLeaves || 0),
-            pendingTaskUpdates: Number(stats.pendingWorkUpdates || 0),
-            pendingProfileRequests: Number(stats.pendingProfileRequests || 0),
-          });
-        }
-      } catch {
-        // Silent fallback to local metrics
+  const fetchLiveMetrics = useCallback(async () => {
+    try {
+      const [res] = await Promise.all([
+        apiClient.get('/employees/dashboard/admin'),
+        employeeService.syncFromBackend().catch(() => {}),
+      ]);
+      const stats = res.data?.data?.stats;
+      if (stats) {
+        setDashboardMetrics({
+          totalEmployees: Number(stats.totalEmployees || 0),
+          presentToday: Number(stats.presentToday || 0),
+          absentToday: Number(stats.absentToday || 0),
+          lateEmployees: Number(stats.lateToday || 0),
+          employeesOnLeave: Number(stats.employeesOnLeave || 0),
+          pendingLeaveRequests: Number(stats.pendingLeaves || 0),
+          pendingTaskUpdates: Number(stats.pendingWorkUpdates || 0),
+          pendingProfileRequests: Number(stats.pendingProfileRequests || 0),
+        });
       }
-    };
-
-    fetchLiveMetrics();
-    void employeeService.syncFromBackend().catch(() => {});
-    const onSync = () => {
-      void fetchLiveMetrics();
-      void employeeService.syncFromBackend().catch(() => {});
-    };
-    window.addEventListener('gw:hrms-sync', onSync);
-    const interval = setInterval(fetchLiveMetrics, 15000);
-    return () => {
-      mounted = false;
-      window.removeEventListener('gw:hrms-sync', onSync);
-      clearInterval(interval);
-    };
+    } catch {
+      // Silent fallback to local metrics
+    }
   }, []);
+
+  useLiveSync(fetchLiveMetrics);
   const workforceCards = useMemo<{
     title: string;
     value: number;

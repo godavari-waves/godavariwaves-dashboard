@@ -7,8 +7,8 @@ export interface AdminProfile {
 const STORAGE_KEY = 'ems_admin_profile';
 
 export const DEFAULT_ADMIN_PROFILE: AdminProfile = {
-  fullName: 'Admin',
-  email: 'admin@godavariwaves.com',
+  fullName: 'Administrator',
+  email: '',
   avatarUrl: '',
 };
 

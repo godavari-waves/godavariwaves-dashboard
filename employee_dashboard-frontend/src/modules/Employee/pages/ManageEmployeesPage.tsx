@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   Users,
   UserCheck,
@@ -25,6 +25,7 @@ import {
   SortOrder,
 } from '../types/employee.types';
 import employeeService from '../services/employee.service';
+import { useLiveSync } from '../../../hooks/useLiveSync';
 import EmployeeTable from '../components/EmployeeTable';
 import EmployeeCard from '../components/EmployeeCard';
 import EmployeeFilterBar from '../components/EmployeeFilterBar';
@@ -92,28 +93,24 @@ export const ManageEmployeesPage: React.FC = () => {
   // Filters state
   const [filters, setFilters] = useState<EmployeeFilterOptions>(INITIAL_FILTERS);
 
-  const refreshEmployees = async () => {
+  const refreshEmployees = useCallback(async () => {
     try {
-      const synced = await employeeService.syncFromBackend();
+      const [synced, syncedDepts] = await Promise.all([
+        employeeService.syncFromBackend(),
+        departmentService.syncFromBackend(),
+        designationService.syncFromBackend(),
+      ]);
       setEmployees(synced);
-      const syncedDepts = await departmentService.syncFromBackend();
       setDepartments(syncedDepts);
     } catch {
       setEmployees(employeeService.getEmployees());
       setDepartments(departmentService.getDepartments());
     }
-  };
+  }, []);
 
   const [designationVersion, setDesignationVersion] = useState(0);
 
-  useEffect(() => {
-    refreshEmployees();
-    const onSync = () => {
-      void refreshEmployees();
-    };
-    window.addEventListener('gw:hrms-sync', onSync);
-    return () => window.removeEventListener('gw:hrms-sync', onSync);
-  }, []);
+  useLiveSync(refreshEmployees);
 
   useEffect(() => {
     return departmentService.subscribe(() => {
@@ -172,7 +169,12 @@ export const ManageEmployeesPage: React.FC = () => {
       if (filters.employmentType && emp.employmentType !== filters.employmentType) return false;
 
       // Status
-      if (filters.status && emp.status !== filters.status) return false;
+      if (filters.status === 'Deleted') {
+        if (!emp.isDeleted) return false;
+      } else {
+        if (emp.isDeleted) return false;
+        if (filters.status && emp.status !== filters.status) return false;
+      }
 
       // Dashboard Access
       if (filters.dashboardAccess === 'enabled' && !emp.dashboardAccess) return false;
@@ -221,6 +223,18 @@ export const ManageEmployeesPage: React.FC = () => {
 
   // Pagination
   const totalPages = Math.ceil(sortedEmployees.length / pageSize) || 1;
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
+  useEffect(() => {
+    if (filters.designation && !designationService.getAllDesignations().includes(filters.designation)) {
+      setFilters((prev) => ({ ...prev, designation: '' }));
+    }
+  }, [designationVersion, filters.designation]);
+
   const paginatedEmployees = useMemo(() => {
     const start = (currentPage - 1) * pageSize;
     return sortedEmployees.slice(start, start + pageSize);
@@ -339,6 +353,7 @@ export const ManageEmployeesPage: React.FC = () => {
         password: data.temporaryPassword,
         confirm_password: data.confirmPassword,
       });
+      await refreshEmployees();
       setIsEmployeeCreatedDialogOpen(true);
       return true;
     } catch (err) {
@@ -388,13 +403,27 @@ export const ManageEmployeesPage: React.FC = () => {
       await refreshEmployees();
       setSelectedIds((prev) => prev.filter((id) => id !== deletingEmployee.id));
       addToast(
-        'info',
-        'Employee Archived',
-        `${deletingEmployee.firstName} ${deletingEmployee.lastName} was soft-deleted.`
+        'success',
+        'Employee Soft Deleted',
+        `${deletingEmployee.firstName} ${deletingEmployee.lastName} was moved to Deleted and can be restored.`
       );
       setDeletingEmployee(null);
     } catch (err) {
-      addToast('error', 'Delete Failed', extractApiError(err, 'Unable to archive employee.'));
+      addToast('error', 'Delete Failed', extractApiError(err, 'Unable to permanently delete employee.'));
+    }
+  };
+
+  const handleRestoreEmployee = async (emp: Employee) => {
+    try {
+      await employeeService.restoreEmployeeOnBackend(Number(emp.id));
+      await refreshEmployees();
+      addToast(
+        'success',
+        'Employee Restored',
+        `${emp.firstName} ${emp.lastName} and login access were restored.`
+      );
+    } catch (err) {
+      addToast('error', 'Restore Failed', extractApiError(err, 'Unable to restore employee.'));
     }
   };
 
@@ -402,7 +431,7 @@ export const ManageEmployeesPage: React.FC = () => {
     try {
       await employeeService.bulkActionOnBackend(selectedIds.map(Number), 'delete');
       await refreshEmployees();
-      addToast('info', 'Employees Archived', `${selectedIds.length} employees have been archived.`);
+      addToast('success', 'Employees Deleted', `${selectedIds.length} employee(s) permanently deleted from database.`);
       setSelectedIds([]);
       setIsBulkDeleteOpen(false);
     } catch (err) {
@@ -751,6 +780,7 @@ export const ManageEmployeesPage: React.FC = () => {
           onResetPassword={(emp) => setPasswordResetEmployee(emp)}
           onToggleStatus={(emp) => setTogglingStatusEmployee(emp)}
           onDelete={(emp) => setDeletingEmployee(emp)}
+          onRestore={handleRestoreEmployee}
           onToggleDashboardAccess={handleToggleDashboardAccess}
           sortField={sortField}
           sortOrder={sortOrder}

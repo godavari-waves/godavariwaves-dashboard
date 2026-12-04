@@ -1,8 +1,9 @@
 import sequelize from '../config/db.config';
-import { Role, Permission, RolePermission, User, AuditLog } from '../models';
+import { Role, Permission, RolePermission, User } from '../models';
 import { AppError } from '../utils/appError.util';
 import { ROLES } from '../constants/roles.constants';
 import auditLogService from './auditLog.service';
+import emitHrmsSync from '../utils/syncEmitter.util';
 
 export interface PermissionMatrixInput {
   [moduleName: string]: {
@@ -130,6 +131,8 @@ export class RoleService {
       newValues: { count: newNames.length, added },
     });
 
+    emitHrmsSync('audit', 'ROLE_PERMISSIONS_UPDATED', { roleId: role.id });
+
     return {
       role: await this.getRoleById(role.id),
       diff: { added, removed, diffCount: added.length + removed.length },
@@ -137,11 +140,7 @@ export class RoleService {
   }
 
   public async getPermissionAuditLogs(limit = 50) {
-    return AuditLog.findAll({
-      where: { entity_type: 'Role' },
-      order: [['createdAt', 'DESC']],
-      limit,
-    });
+    return auditLogService.listLogs(limit);
   }
 }
 

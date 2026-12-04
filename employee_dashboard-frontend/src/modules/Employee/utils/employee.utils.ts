@@ -1,4 +1,6 @@
 import { Employee } from '../types/employee.types';
+import { formatDateDDMMMYYYY } from '../../../helpers/attendance.helper';
+import { downloadCorporatePdf } from '../../../services/exportPdf.service';
 
 /**
  * Generate unique company email address based on first and last name.
@@ -140,81 +142,50 @@ export function exportEmployeesToExcel(employees: Employee[], filename = 'Employ
 }
 
 /**
- * Export employees data to Printable View / PDF
+ * Export employees data using the unified corporate PDF report layout.
  */
-export function exportEmployeesToPdf(employees: Employee[], title = 'Employee Directory Report'): void {
-  const printWindow = window.open('', '_blank');
-  if (!printWindow) return;
+export async function exportEmployeesToPdf(
+  employees: Employee[],
+  title = 'Employee Directory Report'
+): Promise<void> {
+  const activeCount = employees.filter((e) => e.status === 'Active').length;
+  const inactiveCount = employees.filter((e) => e.status !== 'Active').length;
+  const enabledAccessCount = employees.filter((e) => e.dashboardAccess).length;
 
-  const rowsHtml = employees
-    .map(
-      (emp) => `
-    <tr>
-      <td style="padding: 8px; border: 1px solid #e5e7eb; font-weight: 600;">${emp.employeeId}</td>
-      <td style="padding: 8px; border: 1px solid #e5e7eb;">${emp.firstName} ${emp.lastName}</td>
-      <td style="padding: 8px; border: 1px solid #e5e7eb;">${emp.companyEmail}</td>
-      <td style="padding: 8px; border: 1px solid #e5e7eb;">${emp.department}</td>
-      <td style="padding: 8px; border: 1px solid #e5e7eb;">${emp.designation}</td>
-      <td style="padding: 8px; border: 1px solid #e5e7eb;">${emp.role}</td>
-      <td style="padding: 8px; border: 1px solid #e5e7eb;">${emp.joiningDate}</td>
-      <td style="padding: 8px; border: 1px solid #e5e7eb;">
-        <span style="display: inline-block; padding: 2px 8px; border-radius: 9999px; font-size: 11px; font-weight: 600; background-color: ${
-          emp.status === 'Active' ? '#DCFCE7; color: #15803D;' : '#F1F5F9; color: #475569;'
-        }">${emp.status}</span>
-      </td>
-      <td style="padding: 8px; border: 1px solid #e5e7eb;">${emp.dashboardAccess ? 'Enabled' : 'Disabled'}</td>
-    </tr>`
-    )
-    .join('');
+  const today = new Date().toISOString().slice(0, 10);
 
-  const html = `
-    <!DOCTYPE html>
-    <html>
-      <head>
-        <title>${title}</title>
-        <style>
-          body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #111827; padding: 24px; margin: 0; }
-          .header { border-bottom: 2px solid #1e3a8a; padding-bottom: 16px; margin-bottom: 24px; }
-          h1 { color: #1e3a8a; margin: 0 0 6px 0; font-size: 24px; }
-          .meta { color: #6b7280; font-size: 13px; }
-          table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 16px; }
-          th { background-color: #f8fafc; padding: 10px 8px; text-align: left; border: 1px solid #e5e7eb; font-weight: 700; color: #374151; }
-          @media print {
-            body { padding: 0; }
-            button { display: none; }
-          }
-        </style>
-      </head>
-      <body>
-        <div class="header">
-          <h1>${title}</h1>
-          <div class="meta">Generated on: ${new Date().toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', hour12: true })} | Total Records: ${employees.length}</div>
-        </div>
-        <table>
-          <thead>
-            <tr>
-              <th>ID</th>
-              <th>Name</th>
-              <th>Email</th>
-              <th>Department</th>
-              <th>Designation</th>
-              <th>Role</th>
-              <th>Joining Date</th>
-              <th>Status</th>
-              <th>Access</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${rowsHtml}
-          </tbody>
-        </table>
-        <script>
-          window.onload = function() { window.print(); }
-        </script>
-      </body>
-    </html>
-  `;
-
-  printWindow.document.write(html);
-  printWindow.document.close();
+  await downloadCorporatePdf({
+    reportTitle: title,
+    subtitleText: `Employee Roster (${employees.length} ${employees.length === 1 ? 'Record' : 'Records'})`,
+    filename: `employee-directory-${today}.pdf`,
+    summaryLine: [
+      `Total Employees: ${employees.length}`,
+      `Active: ${activeCount}`,
+      `Inactive: ${inactiveCount}`,
+      `Portal Access Enabled: ${enabledAccessCount}`,
+    ].join('   |   '),
+    emptyMessage: 'No employees match the current filters.',
+    columns: [
+      { key: 'employeeId', label: 'Employee ID', width: 64, align: 'left', isBold: true },
+      { key: 'fullName', label: 'Employee Name', width: 102, align: 'left', isBold: true },
+      { key: 'companyEmail', label: 'Company Email', width: 138, align: 'left' },
+      { key: 'department', label: 'Department', width: 84, align: 'left' },
+      { key: 'designation', label: 'Designation', width: 92, align: 'left' },
+      { key: 'role', label: 'Role', width: 68, align: 'center' },
+      { key: 'joiningDate', label: 'Joining Date', width: 72, align: 'center' },
+      { key: 'status', label: 'Status', width: 66, align: 'center', isStatus: true },
+      { key: 'access', label: 'Access', width: 60, align: 'center', isStatus: true },
+    ],
+    rows: employees.map((emp) => ({
+      employeeId: emp.employeeId,
+      fullName: `${emp.firstName} ${emp.lastName}`.trim(),
+      companyEmail: emp.companyEmail,
+      department: emp.department,
+      designation: emp.designation,
+      role: emp.role,
+      joiningDate: formatDateDDMMMYYYY(emp.joiningDate),
+      status: emp.status,
+      access: emp.dashboardAccess ? 'Enabled' : 'Disabled',
+    })),
+  });
 }

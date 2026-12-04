@@ -12,6 +12,7 @@ import {
 import { TeamLeaveRuleCreationAttributes, TeamLeaveRuleAttributes } from '../models/TeamLeaveRule';
 import { calculateTeamAvailability } from '../utils/teamAvailabilityCalculator';
 import { getTodayDateString } from '../utils/dateUtils.util';
+import emitHrmsSync from '../utils/syncEmitter.util';
 
 export class TeamLeaveRuleService {
   public async getAllRules() {
@@ -34,18 +35,25 @@ export class TeamLeaveRuleService {
   }
 
   public async createRule(data: TeamLeaveRuleCreationAttributes) {
-    return TeamLeaveRule.create(data);
+    const created = await TeamLeaveRule.create(data);
+    emitHrmsSync('leave', 'TEAM_RULE_CREATED', { ruleId: created.id });
+    return created;
   }
 
   public async updateRule(id: number, data: Partial<TeamLeaveRuleAttributes>) {
     const rule = await TeamLeaveRule.findByPk(id);
     if (!rule) return null;
     await rule.update(data);
+    emitHrmsSync('leave', 'TEAM_RULE_UPDATED', { ruleId: id });
     return rule;
   }
 
   public async deleteRule(id: number) {
-    return TeamLeaveRule.destroy({ where: { id } });
+    const deleted = await TeamLeaveRule.destroy({ where: { id } });
+    if (deleted > 0) {
+      emitHrmsSync('leave', 'TEAM_RULE_DELETED', { ruleId: id });
+    }
+    return deleted;
   }
 
   public async getTeamAvailability(teamId: number, date = getTodayDateString()) {

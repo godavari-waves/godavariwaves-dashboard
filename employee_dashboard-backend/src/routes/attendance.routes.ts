@@ -17,8 +17,11 @@ router.get('/monthly', requireEmployee, attendanceController.getMonthly);
 router.get('/summary', requireEmployee, attendanceController.getSummary);
 router.get('/export', requireEmployee, attendanceController.exportMyAttendance);
 
-// Admin attendance view & direct correction
+// Admin attendance view, live range report, PDF/Excel export & direct correction
 router.get('/admin/all', requireAdmin, attendanceController.adminList);
+router.get('/admin/report', requireAdmin, attendanceController.adminReport);
+router.get('/admin/export-pdf', requireAdmin, attendanceController.exportAdminAttendancePdf);
+router.post('/admin/export-pdf', requireAdmin, attendanceController.exportAdminAttendancePdf);
 router.post('/admin/export', requireAdmin, attendanceController.exportAdminAttendance);
 router.post('/admin/correct', requireAdmin, attendanceController.adminDirectCorrect);
 

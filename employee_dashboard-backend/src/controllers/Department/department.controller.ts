@@ -44,6 +44,18 @@ export class DepartmentController {
     }
   }
 
+  public async deleteDepartment(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const data = await departmentService.deleteDepartment(
+        Number(req.params.id),
+        req.user!.userId
+      );
+      sendSuccess(res, data, 'Department permanently deleted');
+    } catch (error) {
+      next(error);
+    }
+  }
+
   public async assignTeamLead(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const employeeId = Number(req.body.employee_id || req.body.employeeId);
@@ -116,11 +128,14 @@ export class DepartmentController {
 
   public async deleteDesignation(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      const rawReassign = req.body?.reassign_to_id ?? req.query?.reassignToId;
+      const reassignToId = rawReassign ? Number(rawReassign) : undefined;
       const data = await departmentService.deleteDesignation(
         Number(req.params.id),
-        req.user!.userId
+        req.user!.userId,
+        reassignToId
       );
-      sendSuccess(res, data, 'Designation deleted');
+      sendSuccess(res, data, 'Designation permanently deleted');
     } catch (error) {
       next(error);
     }

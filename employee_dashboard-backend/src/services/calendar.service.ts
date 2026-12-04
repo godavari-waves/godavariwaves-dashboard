@@ -1,6 +1,7 @@
 import { Op } from 'sequelize';
 import { Holiday, CalendarEvent, Employee, LeaveRequest, LeaveType } from '../models';
 import { AppError } from '../utils/appError.util';
+import emitHrmsSync from '../utils/syncEmitter.util';
 
 export class CalendarService {
   public async getUnifiedEvents(params: {
@@ -33,7 +34,7 @@ export class CalendarService {
         order: [['start_date', 'ASC']],
       }),
       Employee.findAll({
-        where: { employment_status: 'Active', date_of_birth: { [Op.ne]: null } },
+        where: { employment_status: 'Active', is_deleted: false, date_of_birth: { [Op.ne]: null } },
         attributes: ['id', 'full_name', 'date_of_birth'],
       }),
       LeaveRequest.findAll({
@@ -138,7 +139,7 @@ export class CalendarService {
     if (!dto.title?.trim() || !dto.start_date) {
       throw new AppError('Event title and start date are required.', 400);
     }
-    return CalendarEvent.create({
+    const created = await CalendarEvent.create({
       title: dto.title.trim(),
       description: dto.description?.trim() || null,
       event_type: dto.event_type || 'Company Event',
@@ -151,11 +152,14 @@ export class CalendarService {
       created_by: adminUserId,
       is_all_day: dto.is_all_day ?? false,
     });
+    emitHrmsSync('all', 'CALENDAR_EVENT_CREATED', { eventId: created.id });
+    return created;
   }
 
   public async deleteEvent(id: number) {
     const deleted = await CalendarEvent.destroy({ where: { id } });
     if (!deleted) throw new AppError('Calendar event not found.', 404);
+    emitHrmsSync('all', 'CALENDAR_EVENT_DELETED', { eventId: id });
     return { deleted: true };
   }
 
@@ -176,7 +180,7 @@ export class CalendarService {
       throw new AppError('Holiday name and date are required.', 400);
     }
     const year = parseInt(dto.date.slice(0, 4), 10) || new Date().getFullYear();
-    return Holiday.create({
+    const created = await Holiday.create({
       name: dto.name.trim(),
       date: dto.date,
       type: dto.type || 'Company',
@@ -184,11 +188,14 @@ export class CalendarService {
       is_optional: dto.is_optional ?? dto.type === 'Optional',
       year,
     });
+    emitHrmsSync('all', 'HOLIDAY_CREATED', { holidayId: created.id });
+    return created;
   }
 
   public async deleteHoliday(id: number) {
     const deleted = await Holiday.destroy({ where: { id } });
     if (!deleted) throw new AppError('Holiday not found.', 404);
+    emitHrmsSync('all', 'HOLIDAY_DELETED', { holidayId: id });
     return { deleted: true };
   }
 }

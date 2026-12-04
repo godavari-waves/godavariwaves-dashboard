@@ -2,7 +2,7 @@ import React from 'react';
 import { Eye, History, Pencil } from 'lucide-react';
 import { ATTENDANCE_STATUS_STYLES } from '../constants/attendance.constants';
 import { AttendanceRow } from '../types/attendance.types';
-import { formatLateDuration, formatTime12Hour, formatWorkingDuration } from '../../../helpers/attendance.helper';
+import { formatDateDDMMMYYYY, formatLateDuration, formatTime12Hour, formatWorkingDuration } from '../../../helpers/attendance.helper';
 
 interface AttendanceTableProps {
   rows: AttendanceRow[];
@@ -97,6 +97,7 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({
           <tr>
             <th className="px-4 py-3">Employee</th>
             <th className="px-4 py-3">Department</th>
+            <th className="px-4 py-3">Attendance Date</th>
             <th className="px-4 py-3">Login</th>
             <th className="px-4 py-3">Logout</th>
             <th className="px-4 py-3">Working Hours</th>
@@ -123,7 +124,10 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({
                 <p className="font-medium text-slate-800">{row.employee.department}</p>
                 <p className="text-[11px] text-slate-500">{row.employee.designation}</p>
               </td>
-              <td className="px-4 py-3 font-medium text-slate-700">{formatTime12Hour(row.loginTime, '—')}</td>
+              <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-700">
+                {row.dateFormatted || formatDateDDMMMYYYY(row.date)}
+              </td>
+              <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-700">{formatTime12Hour(row.loginTime, '—')}</td>
               <td className="px-4 py-3 font-medium text-slate-700">{formatTime12Hour(row.logoutTime, '—')}</td>
               <td className="px-4 py-3 font-medium text-slate-700">
                 {row.workingMinutes > 0
@@ -179,6 +183,7 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({
             <StatusBadge status={row.status} />
           </div>
           <div className="mt-4 grid grid-cols-2 gap-3 text-xs">
+            <div className="col-span-2"><span className="text-slate-500">Attendance Date</span><p className="mt-0.5 font-semibold">{row.dateFormatted || formatDateDDMMMYYYY(row.date)}</p></div>
             <div><span className="text-slate-500">Login</span><p className="mt-0.5 font-semibold">{formatTime12Hour(row.loginTime, '—')}</p></div>
             <div><span className="text-slate-500">Logout</span><p className="mt-0.5 font-semibold">{formatTime12Hour(row.logoutTime, '—')}</p></div>
             <div><span className="text-slate-500">Working</span><p className="mt-0.5 font-semibold">{row.workingMinutes > 0 ? formatWorkingDuration(row.workingMinutes, 0, '—') : '—'}</p></div>

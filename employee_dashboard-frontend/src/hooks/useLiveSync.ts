@@ -12,16 +12,18 @@ export const useLiveSync = (
   options: { intervalMs?: number; extraEvents?: string[] } = {}
 ): void => {
   const { intervalMs = 15000, extraEvents = [] } = options;
+  const onSyncRef = useRef(onSync);
+  onSyncRef.current = onSync;
   const lastRunRef = useRef<number>(0);
 
   useEffect(() => {
     const runImmediate = () => {
       lastRunRef.current = Date.now();
-      void onSync();
+      void onSyncRef.current();
     };
 
     const runThrottled = () => {
-      if (Date.now() - lastRunRef.current < 2000) return;
+      if (Date.now() - lastRunRef.current < 1500) return;
       runImmediate();
     };
 
@@ -47,7 +49,7 @@ export const useLiveSync = (
       if (timer !== null) window.clearInterval(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onSync, intervalMs, extraEvents.join('|')]);
+  }, [intervalMs, extraEvents.join('|')]);
 };
 
 export default useLiveSync;
