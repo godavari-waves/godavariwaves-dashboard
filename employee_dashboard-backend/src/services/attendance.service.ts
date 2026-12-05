@@ -176,7 +176,8 @@ export class AttendanceService {
    */
   public serializeAttendanceRecord(
     record: Attendance | null,
-    policy?: { startTime: string; gracePeriodMinutes: number; halfDayHours: number; fullDayHours?: number }
+    policy?: { startTime: string; gracePeriodMinutes: number; halfDayHours: number; fullDayHours?: number },
+    liveNow?: Date
   ): Record<string, unknown> | null {
     if (!record) return null;
     const raw = record.toJSON() as unknown as Record<string, unknown>;
@@ -230,11 +231,10 @@ export class AttendanceService {
         ? calculateSessionSeconds(record.afternoon_clock_out, record.clock_out)
         : record.afternoon_session_seconds ?? calculateSessionSeconds(record.afternoon_clock_in, record.afternoon_clock_out)
       : null;
-    const workingSeconds = !record.is_corrected && morningSeconds != null && afternoonSeconds != null &&
-      (!record.clock_out || record.afternoon_session_seconds != null)
-      ? morningSeconds + afternoonSeconds
+    const workingSeconds = !record.clock_out && !record.is_corrected && record.clock_in && liveNow
+      ? calculateSessionSeconds(record.clock_in, liveNow)
       : workingMinutes * 60;
-    if (!record.clock_out && afternoonSeconds != null && !record.is_corrected) {
+    if (!record.clock_out && !record.is_corrected && liveNow) {
       workingMinutes = Math.floor(workingSeconds / 60);
       workingHours = Number((workingMinutes / 60).toFixed(2));
     }
@@ -380,7 +380,7 @@ export class AttendanceService {
       lateMinutes,
       lateDuration,
     });
-    return this.serializeAttendanceRecord(attendance, policy);
+    return this.serializeAttendanceRecord(attendance, policy, now);
   }
 
   public async clockOut(employeeId: number, userId: number, ipAddress?: string, notes?: string, punchTime?: Date) {
@@ -428,12 +428,10 @@ export class AttendanceService {
     const sessions = punchTime && attendance.afternoon_clock_in && attendance.afternoon_clock_out
       ? {
         morning_session_seconds: calculateSessionSeconds(attendance.clock_in, attendance.afternoon_clock_in),
-        afternoon_session_seconds: calculateSessionSeconds(attendance.afternoon_clock_in, attendance.afternoon_clock_out),
+        afternoon_session_seconds: calculateSessionSeconds(attendance.afternoon_clock_out, now),
       }
       : null;
-    const workingMinutes = sessions
-      ? Math.floor((sessions.morning_session_seconds + sessions.afternoon_session_seconds) / 60)
-      : calculateWorkingDuration(attendance.clock_in, now).workingMinutes;
+    const workingMinutes = calculateWorkingDuration(attendance.clock_in, now).workingMinutes;
     const workingHours = Number((workingMinutes / 60).toFixed(2));
     const status = determineAttendanceStatus(
       attendance.late_minutes,
@@ -525,12 +523,13 @@ export class AttendanceService {
 
   public async getTodayAttendance(employeeId: number, now?: Date) {
     const today = getTodayDateString(now);
+    const liveNow = now ?? new Date();
     const emp = await Employee.findByPk(employeeId, { attributes: ['branch_id'] });
     const [record, policy] = await Promise.all([
       Attendance.findOne({ where: { employee_id: employeeId, date: today } }),
       this.getOfficePolicySettings(emp?.branch_id ?? null),
     ]);
-    return this.serializeAttendanceRecord(record, policy);
+    return this.serializeAttendanceRecord(record, policy, liveNow);
   }
 
   public async getHistory(
@@ -1131,7 +1130,9 @@ export class AttendanceService {
             }
           : policy;
         const empAbsentMins = parseTimeToMinutes(empBt?.absent_time || defaultAutoAbsentTime);
-        const serialized = rec ? this.serializeAttendanceRecord(rec, empPolicy) : null;
+        const serialized = rec
+          ? this.serializeAttendanceRecord(rec, empPolicy, dateStr === today ? reportNow : undefined)
+          : null;
 
         // Avoid polluting This Week / This Month with synthetic future rows when no DB record/leave exists
         if (isFutureInCurrentPeriod && !rec && !onLeave) {
@@ -1165,15 +1166,11 @@ export class AttendanceService {
           lateDuration = String(serialized?.late_duration || formatLateDuration(lateMinutes));
           isCorrected = Boolean(rec.is_corrected);
           isOnline = Boolean(rec.clock_in && !rec.clock_out && dateStr === today);
-          if (rec.clock_in && !rec.clock_out && !rec.afternoon_clock_out && dateStr === today && status !== 'Absent') {
-            workingTimerStartedAt = (rec.afternoon_clock_in ?? rec.clock_in).toISOString();
-            workingHoursText = formatDurationClock(calculateSessionSeconds(rec.afternoon_clock_in ?? rec.clock_in, reportNow));
-          }
-          if (rec.clock_in && rec.clock_out) {
+          if (rec.clock_in && !rec.clock_out && dateStr === today && status !== 'Absent') {
+            workingTimerStartedAt = rec.clock_in.toISOString();
+            workingHoursText = formatDurationClock(calculateSessionSeconds(rec.clock_in, reportNow));
+          } else if (rec.clock_in && rec.clock_out) {
             workingHoursText = formatDurationClock(Number(serialized?.working_seconds ?? workingMinutes * 60));
-          } else if (rec.afternoon_clock_in && rec.afternoon_clock_out) {
-            workingHoursText = formatDurationClock(rec.afternoon_session_seconds ??
-              calculateSessionSeconds(rec.afternoon_clock_in, rec.afternoon_clock_out));
           }
           remarks =
             (rec.notes && rec.notes.trim()) ||
