@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Clock,
@@ -10,12 +10,13 @@ import { apiClient, extractApiError } from '../../../api/apiClient';
 import { useToast } from '../../../providers/ToastProvider';
 import { useAuth } from '../../../context/AuthContext';
 import { useLiveSync } from '../../../hooks/useLiveSync';
+import { useWorkingHoursClock } from '../hooks/useWorkingHoursClock';
 import {
   calculateLateMinutesFromClockIn,
   formatLateDuration,
   formatTime12Hour,
-  formatWorkingDuration,
   formatAttendanceWorkingTimer,
+  hasActiveAttendanceTimer,
 } from '../../../helpers/attendance.helper';
 import {
   PageTransition,
@@ -49,7 +50,7 @@ export const EmployeeAttendancePage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState('All');
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const nowMs = useWorkingHoursClock(hasActiveAttendanceTimer(todayRecord));
 
   // Mandatory Daily Work Update modal for Clock Out
   const [clockOutModalOpen, setClockOutModalOpen] = useState(false);
@@ -77,13 +78,6 @@ export const EmployeeAttendancePage: React.FC = () => {
   }, [year, month, statusFilter, showToast]);
 
   useLiveSync(fetchAll);
-
-  useEffect(() => {
-    if (!todayRecord?.clock_in || todayRecord?.clock_out) return;
-    setNowMs(Date.now());
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [todayRecord?.clock_in, todayRecord?.clock_out]);
 
   const handleClockIn = async () => {
     setActionLoading(true);
@@ -181,11 +175,7 @@ export const EmployeeAttendancePage: React.FC = () => {
       ? todayRecord.late_duration
       : formatLateDuration(effectiveTodayLateMinutes);
 
-  const workingDisplay =
-    todayRecord?.clock_in && !todayRecord?.clock_out
-      ? formatAttendanceWorkingTimer(todayRecord, nowMs)
-      : todayRecord?.working_duration ||
-        formatWorkingDuration(todayRecord?.working_minutes, todayRecord?.working_hours, '0 Minutes');
+  const workingDisplay = formatAttendanceWorkingTimer(todayRecord, nowMs);
 
   return (
     <PageTransition className="space-y-6">
@@ -352,9 +342,7 @@ export const EmployeeAttendancePage: React.FC = () => {
                     <td className="px-6 py-4 text-[#374151]">{formatTime(r.afternoon_clock_out)}</td>
                     <td className="px-6 py-4 text-[#374151]">{formatTime(r.clock_out)}</td>
                     <td className="px-6 py-4 font-medium text-[#2563EB]">
-                      {r.clock_in && !r.clock_out
-                        ? formatAttendanceWorkingTimer(r, nowMs)
-                        : formatWorkingDuration(r.working_minutes, r.working_hours, '0h 00m')}
+                      {formatAttendanceWorkingTimer(r, r.date === todayRecord?.date ? nowMs : undefined)}
                     </td>
                     <td className="px-6 py-4 text-[#6B7280]">
                       {r.clock_in

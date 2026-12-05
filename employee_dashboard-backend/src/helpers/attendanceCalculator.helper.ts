@@ -61,6 +61,9 @@ export const calculateWorkingDuration = (
   return { workingMinutes, workingHours };
 };
 
+export const calculateSessionSeconds = (start: Date, end: Date): number =>
+  Math.max(0, Math.floor((end.getTime() - start.getTime()) / 1000));
+
 export const determineAttendanceStatus = (
   lateMinutes: number,
   workingHours: number | null,

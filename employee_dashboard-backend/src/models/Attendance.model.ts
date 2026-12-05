@@ -9,6 +9,8 @@ export interface AttendanceAttributes {
   afternoon_clock_in?: Date | null;
   afternoon_clock_out?: Date | null;
   four_punch_day?: boolean;
+  morning_session_seconds?: number | null;
+  afternoon_session_seconds?: number | null;
   working_minutes: number;
   working_hours: number;
   late_minutes: number;
@@ -48,6 +50,8 @@ export class Attendance
   public afternoon_clock_in?: Date | null;
   public afternoon_clock_out?: Date | null;
   public four_punch_day?: boolean;
+  public morning_session_seconds?: number | null;
+  public afternoon_session_seconds?: number | null;
   public working_minutes!: number;
   public working_hours!: number;
   public late_minutes!: number;
@@ -70,6 +74,8 @@ export class Attendance
         afternoon_clock_in: { type: DataTypes.DATE, allowNull: true },
         afternoon_clock_out: { type: DataTypes.DATE, allowNull: true },
         four_punch_day: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+        morning_session_seconds: { type: DataTypes.INTEGER.UNSIGNED, allowNull: true },
+        afternoon_session_seconds: { type: DataTypes.INTEGER.UNSIGNED, allowNull: true },
         working_minutes: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
         working_hours: { type: DataTypes.DECIMAL(5, 2), allowNull: false, defaultValue: 0 },
         late_minutes: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },

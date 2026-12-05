@@ -79,6 +79,8 @@ export interface AttendanceRecord {
   afternoon_clock_in?: string | null;
   afternoon_clock_out?: string | null;
   four_punch_day?: boolean;
+  morning_session_seconds?: number | null;
+  afternoon_session_seconds?: number | null;
   morning_session_minutes?: number | null;
   afternoon_session_minutes?: number | null;
   id: number;
@@ -87,6 +89,7 @@ export interface AttendanceRecord {
   clock_in?: string | null;
   clock_out?: string | null;
   working_minutes: number;
+  working_seconds?: number;
   working_hours: number;
   working_duration?: string | null;
   late_minutes: number;
