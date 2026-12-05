@@ -26,11 +26,17 @@ function WorkUpdateDetailsDrawer({
   onSaveRemark,
 }: WorkUpdateDetailsDrawerProps) {
   const [remark, setRemark] = useState('');
+  const [remarkError, setRemarkError] = useState('');
   const { employee, update } = row;
 
   const saveRemark = () => {
+    if (!remark.trim()) {
+      setRemarkError('Enter an admin remark before saving.');
+      return;
+    }
     if (!update || !onSaveRemark(update.id, remark)) return;
     setRemark('');
+    setRemarkError('');
   };
 
   return (
@@ -198,19 +204,22 @@ function WorkUpdateDetailsDrawer({
                   <textarea
                     autoFocus={focusRemark}
                     className="min-h-24 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none transition focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
-                    onChange={(event) => setRemark(event.target.value)}
+                    onChange={(event) => {
+                      setRemark(event.target.value);
+                      setRemarkError('');
+                    }}
                     placeholder="Add feedback for future reference..."
                     value={remark}
                   />
                 </label>
                 <button
                   className="w-full rounded-xl bg-blue-700 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
-                  disabled={!remark.trim()}
                   onClick={saveRemark}
                   type="button"
                 >
                   Save Admin Remark
                 </button>
+                {remarkError && <p className="mt-2 text-xs text-rose-600" role="alert">{remarkError}</p>}
               </section>
             </>
           ) : (

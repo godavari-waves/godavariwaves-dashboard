@@ -519,6 +519,13 @@ export class DepartmentService {
     if (branchIdScope && Number(designation.branch_id) !== Number(branchIdScope)) {
       throw new AppError('Forbidden: Cannot modify designations from another branch.', 403);
     }
+    if (dto.department_id != null && Number(dto.department_id) !== Number(designation.department_id)) {
+      const department = await Department.findByPk(dto.department_id);
+      if (!department) throw new AppError('Selected department not found.', 404);
+      if (branchIdScope && Number(department.branch_id) !== Number(branchIdScope)) {
+        throw new AppError('Forbidden: Cannot move a designation to another branch.', 403);
+      }
+    }
 
     const oldTitle = designation.title;
     if (dto.title !== undefined) designation.title = dto.title.trim();
@@ -582,6 +589,9 @@ export class DepartmentService {
         const replacement = await Designation.findByPk(reassignToId, { transaction: t });
         if (!replacement) {
           throw new AppError('Replacement designation not found.', 404);
+        }
+        if (branchIdScope && Number(replacement.branch_id) !== Number(branchIdScope)) {
+          throw new AppError('Forbidden: Cannot reassign employees to a designation in another branch.', 403);
         }
 
         await Employee.update(

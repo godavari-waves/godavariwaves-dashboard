@@ -9,9 +9,9 @@ import { useEffect, useRef } from 'react';
  */
 export const useLiveSync = (
   onSync: () => void | Promise<void>,
-  options: { intervalMs?: number; extraEvents?: string[] } = {}
+  options: { intervalMs?: number; extraEvents?: string[]; runOnMount?: boolean } = {}
 ): void => {
-  const { intervalMs = 15000, extraEvents = [] } = options;
+  const { intervalMs = 15000, extraEvents = [], runOnMount = true } = options;
   const onSyncRef = useRef(onSync);
   onSyncRef.current = onSync;
   const lastRunRef = useRef<number>(0);
@@ -33,7 +33,7 @@ export const useLiveSync = (
       }
     };
 
-    runImmediate();
+    if (runOnMount) runImmediate();
     window.addEventListener('gw:hrms-sync', runImmediate);
     window.addEventListener('focus', runThrottled);
     document.addEventListener('visibilitychange', handleVisibility);
@@ -49,7 +49,7 @@ export const useLiveSync = (
       if (timer !== null) window.clearInterval(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [intervalMs, extraEvents.join('|')]);
+  }, [intervalMs, extraEvents.join('|'), runOnMount]);
 };
 
 export default useLiveSync;

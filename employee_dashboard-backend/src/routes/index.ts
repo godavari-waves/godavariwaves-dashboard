@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import sequelize from '../config/db.config';
-import envConfig from '../config/env.config';
+import { logger } from '../utils/logger.util';
 import authRoutes from './auth.routes';
 import employeeRoutes from './employee.routes';
 import departmentRoutes from './department.routes';
@@ -24,13 +24,16 @@ import superAdminRoutes from './superAdmin.routes';
 const router = Router();
 
 router.get('/health', async (_req, res) => {
-  let dbStatus = 'disconnected';
-  let dbError = null;
   try {
     await sequelize.authenticate();
-    dbStatus = 'connected';
-  } catch (err: any) {
-    dbError = err.message;
+  } catch (error) {
+    logger.error('Database health check failed:', error);
+    res.status(503).json({
+      success: false,
+      message: 'Database is unavailable.',
+      database: { status: 'disconnected' },
+    });
+    return;
   }
 
   res.status(200).json({
@@ -38,15 +41,7 @@ router.get('/health', async (_req, res) => {
     message: 'Godavari Wave EMS API is running',
     version: '1.0.2',
     timestamp: new Date().toISOString(),
-    database: {
-      status: dbStatus,
-      error: dbError,
-      host: envConfig.db.host,
-      name: envConfig.db.name,
-      userConfigured: Boolean(envConfig.db.user),
-      passwordConfigured: Boolean(envConfig.db.password),
-      ssl: envConfig.db.ssl,
-    },
+    database: { status: 'connected' },
   });
 });
 

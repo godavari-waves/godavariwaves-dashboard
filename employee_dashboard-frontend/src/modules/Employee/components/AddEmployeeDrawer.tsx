@@ -578,6 +578,7 @@ export const AddEmployeeDrawer: React.FC<AddEmployeeDrawerProps> = ({
                 </label>
                 <select
                   value={department}
+                  required
                   onChange={(e) => handleDepartmentChange(e.target.value as DepartmentType)}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 >
@@ -595,6 +596,7 @@ export const AddEmployeeDrawer: React.FC<AddEmployeeDrawerProps> = ({
                 </label>
                 <select
                   value={designation}
+                  required
                   onChange={(e) => setDesignation(e.target.value)}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 >
@@ -910,7 +912,7 @@ export const AddEmployeeDrawer: React.FC<AddEmployeeDrawerProps> = ({
             </button>
             <button
               type="submit"
-              disabled={!isFormValid || isSubmitting}
+              disabled={isSubmitting}
               className="px-6 py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg shadow-md transition"
             >
               {isSubmitting ? 'Saving...' : 'Save Employee'}

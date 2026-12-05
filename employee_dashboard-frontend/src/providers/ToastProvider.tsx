@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CheckCircle2, AlertCircle, Info, X } from 'lucide-react';
 
@@ -27,6 +27,26 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }, 4000);
   }, []);
 
+  useEffect(() => {
+    let validationBatch: number | undefined;
+    const handleInvalid = (event: Event) => {
+      const field = event.target;
+      if (!(field instanceof HTMLInputElement || field instanceof HTMLSelectElement || field instanceof HTMLTextAreaElement)) return;
+      if (!field.form || validationBatch !== undefined) return;
+
+      const label = field.labels?.[0]?.textContent?.trim().replace(/\s*\*$/, '');
+      const message = field.validationMessage || 'Check the highlighted field.';
+      showToast(label ? `${label}: ${message}` : message, 'error');
+      validationBatch = window.setTimeout(() => { validationBatch = undefined; }, 0);
+    };
+
+    document.addEventListener('invalid', handleInvalid, true);
+    return () => {
+      document.removeEventListener('invalid', handleInvalid, true);
+      window.clearTimeout(validationBatch);
+    };
+  }, [showToast]);
+
   const dismiss = (id: string) => setToasts((prev) => prev.filter((t) => t.id !== id));
 
   return (
@@ -37,6 +57,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           {toasts.map((t) => (
             <motion.div
               key={t.id}
+              role={t.type === 'error' ? 'alert' : 'status'}
               initial={{ opacity: 0, x: 40, scale: 0.96 }}
               animate={{ opacity: 1, x: 0, scale: 1 }}
               exit={{ opacity: 0, x: 40, scale: 0.96 }}

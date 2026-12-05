@@ -116,16 +116,16 @@ export function SuperAdminDashboardPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
-              <Building2 className="h-4 w-4 text-blue-600" />
-              <label htmlFor="branch-scope-select" className="text-xs font-semibold text-slate-600">
+            <div className="flex min-w-0 max-w-full items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+              <Building2 className="h-4 w-4 shrink-0 text-blue-600" />
+              <label htmlFor="branch-scope-select" className="shrink-0 text-xs font-semibold text-slate-600">
                 Branch:
               </label>
               <select
                 id="branch-scope-select"
                 value={selectedBranchId}
                 onChange={(e) => setSelectedBranchId(e.target.value)}
-                className="bg-transparent text-sm font-semibold text-slate-900 outline-none"
+                className="min-w-0 max-w-full truncate bg-transparent text-sm font-semibold text-slate-900 outline-none"
               >
                 <option value="all">All Branches ({data?.branches?.length || 0})</option>
                 {(data?.branches || []).map((b) => (

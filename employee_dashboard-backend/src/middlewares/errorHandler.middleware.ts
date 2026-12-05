@@ -18,7 +18,7 @@ export const errorHandler = (
   }
 
   if (err instanceof ZodError) {
-    const formatted = err.errors.map((e) => ({
+    const formatted = err.issues.map((e) => ({
       field: e.path.join('.'),
       message: e.message,
     }));
@@ -47,12 +47,19 @@ export const errorHandler = (
     return;
   }
 
+  if (typeof err === 'object' && err !== null && 'type' in err) {
+    if (err.type === 'entity.parse.failed') {
+      sendError(res, 'Request body contains invalid JSON.', 400);
+      return;
+    }
+    if (err.type === 'entity.too.large') {
+      sendError(res, 'Request body exceeds the size limit.', 413);
+      return;
+    }
+  }
+
   logger.error('Unhandled server error:', err);
-  const errMsg = (err as any)?.message || 'An unexpected internal server error occurred.';
-  sendError(res, errMsg, 500, {
-    name: (err as any)?.name,
-    detail: errMsg,
-  });
+  sendError(res, 'An unexpected internal server error occurred.', 500);
 };
 
 export default errorHandler;

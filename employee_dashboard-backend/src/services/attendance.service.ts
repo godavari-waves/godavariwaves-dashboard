@@ -49,10 +49,10 @@ export class AttendanceService {
     const now = new Date();
     const { dateStr, minutesOfDay } = getOfficeDateParts(now);
     const schedule = {
-      'morning-in': '09:30',
-      'afternoon-in': '13:30',
-      'afternoon-out': '14:30',
-      'evening-out': '18:30',
+      'morning-in': { opens: '09:30', closes: '23:00' },
+      'afternoon-in': { opens: '13:30', closes: null },
+      'afternoon-out': { opens: '14:30', closes: '15:00' },
+      'evening-out': { opens: '18:30', closes: '19:00' },
     };
     if (typeof event !== 'string' || !Object.prototype.hasOwnProperty.call(schedule, event)) {
       throw new AppError('Select a valid attendance punch.', 400);
@@ -70,9 +70,12 @@ export class AttendanceService {
     const [recordField, label] = labels[event as keyof typeof labels];
     const duplicate = () => new AppError(`You have already completed ${label}.`, 409);
     if (record?.[recordField]) throw duplicate();
-    const startTime = schedule[event as keyof typeof schedule];
-    if (minutesOfDay < parseTimeToMinutes(startTime)) {
-      throw new AppError(`This punch opens at ${startTime} office time.`, 422);
+    const { opens, closes } = schedule[event as keyof typeof schedule];
+    if (minutesOfDay < parseTimeToMinutes(opens)) {
+      throw new AppError(`This punch opens at ${opens} office time.`, 422);
+    }
+    if (closes && minutesOfDay >= parseTimeToMinutes(closes)) {
+      throw new AppError(`${label} closed at ${closes} office time.`, 422);
     }
 
     if (event === 'morning-in') {
