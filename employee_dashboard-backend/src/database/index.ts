@@ -360,8 +360,23 @@ export const seedDefaultData = async (): Promise<void> => {
     ? await Employee.findOne({ where: { user_id: getId(primaryAdmin), is_deleted: false } })
     : null;
 
-  await Department.update({ branch_id: defaultBranchId }, { where: { branch_id: null } });
-  await Designation.update({ branch_id: defaultBranchId }, { where: { branch_id: null } });
+  // Keep conflicting legacy departments so their existing references remain valid.
+  await sequelize.query(
+    `UPDATE departments AS candidate
+     LEFT JOIN departments AS conflict
+       ON (conflict.branch_id = :branchId OR (conflict.branch_id IS NULL AND conflict.id < candidate.id))
+       AND (conflict.name = candidate.name OR conflict.code = candidate.code)
+     SET candidate.branch_id = :branchId, candidate.updatedAt = CURRENT_TIMESTAMP
+     WHERE candidate.branch_id IS NULL AND conflict.id IS NULL`,
+    { replacements: { branchId: defaultBranchId } }
+  );
+  await sequelize.query(
+    `UPDATE designations AS designation
+     JOIN departments AS department ON department.id = designation.department_id
+     SET designation.branch_id = department.branch_id, designation.updatedAt = CURRENT_TIMESTAMP
+     WHERE designation.branch_id IS NULL AND department.branch_id = :branchId`,
+    { replacements: { branchId: defaultBranchId } }
+  );
   await Employee.update(
     {
       branch_id: defaultBranchId,
