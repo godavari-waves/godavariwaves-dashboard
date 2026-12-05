@@ -98,8 +98,10 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({
             <th className="px-4 py-3">Employee</th>
             <th className="px-4 py-3">Department</th>
             <th className="px-4 py-3">Attendance Date</th>
-            <th className="px-4 py-3">Login</th>
-            <th className="px-4 py-3">Logout</th>
+            <th className="px-4 py-3">Morning In</th>
+            <th className="px-4 py-3">Afternoon In</th>
+            <th className="px-4 py-3">Afternoon Out</th>
+            <th className="px-4 py-3">Evening Out</th>
             <th className="px-4 py-3">Working Hours</th>
             <th className="px-4 py-3">Late Duration</th>
             <th className="px-4 py-3">Status</th>
@@ -128,6 +130,8 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({
                 {row.dateFormatted || formatDateDDMMMYYYY(row.date)}
               </td>
               <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-700">{formatTime12Hour(row.loginTime, '—')}</td>
+              <td className="whitespace-nowrap px-4 py-3">{formatTime12Hour(row.afternoonClockIn, '—')}</td>
+              <td className="whitespace-nowrap px-4 py-3">{formatTime12Hour(row.afternoonClockOut, '—')}</td>
               <td className="px-4 py-3 font-medium text-slate-700">{formatTime12Hour(row.logoutTime, '—')}</td>
               <td className="px-4 py-3 font-medium text-slate-700">
                 {row.workingMinutes > 0
@@ -184,8 +188,10 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({
           </div>
           <div className="mt-4 grid grid-cols-2 gap-3 text-xs">
             <div className="col-span-2"><span className="text-slate-500">Attendance Date</span><p className="mt-0.5 font-semibold">{row.dateFormatted || formatDateDDMMMYYYY(row.date)}</p></div>
-            <div><span className="text-slate-500">Login</span><p className="mt-0.5 font-semibold">{formatTime12Hour(row.loginTime, '—')}</p></div>
-            <div><span className="text-slate-500">Logout</span><p className="mt-0.5 font-semibold">{formatTime12Hour(row.logoutTime, '—')}</p></div>
+            <div><span className="text-slate-500">Morning In</span><p className="mt-0.5 font-semibold">{formatTime12Hour(row.loginTime, '—')}</p></div>
+            <div><span className="text-slate-500">Afternoon In</span><p className="mt-0.5 font-semibold">{formatTime12Hour(row.afternoonClockIn, '—')}</p></div>
+            <div><span className="text-slate-500">Afternoon Out</span><p className="mt-0.5 font-semibold">{formatTime12Hour(row.afternoonClockOut, '—')}</p></div>
+            <div><span className="text-slate-500">Evening Out</span><p className="mt-0.5 font-semibold">{formatTime12Hour(row.logoutTime, '—')}</p></div>
             <div><span className="text-slate-500">Working</span><p className="mt-0.5 font-semibold">{row.workingMinutes > 0 ? formatWorkingDuration(row.workingMinutes, 0, '—') : '—'}</p></div>
             <div><span className="text-slate-500">Late Duration</span><p className="mt-0.5 font-semibold">{row.loginTime ? (row.lateDuration || formatLateDuration(row.lateMinutes)) : '—'}</p></div>
           </div>

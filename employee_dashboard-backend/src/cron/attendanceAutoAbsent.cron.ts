@@ -1,7 +1,7 @@
 import cron from 'node-cron';
 import { Op } from 'sequelize';
-import { Attendance, Employee, EmployeeHistory, LeaveRequest, Holiday, Setting } from '../models';
-import { OFFICE_TIMEZONE, getTodayDateString, isWeekend } from '../utils/dateUtils.util';
+import { Attendance, BranchTiming, Employee, EmployeeHistory, LeaveRequest, Holiday, Setting } from '../models';
+import { OFFICE_TIMEZONE, getOfficeDateParts, getTodayDateString, isWeekend, parseTimeToMinutes } from '../utils/dateUtils.util';
 import { logger } from '../utils/logger.util';
 import notificationService from '../services/notification.service';
 import auditLogService from '../services/auditLog.service';
@@ -27,27 +27,54 @@ const getWeekendDays = async (): Promise<number[]> => {
 export const runAutoAbsentCheck = async (): Promise<number> => {
   try {
     const today = getTodayDateString();
-    const weekendDays = await getWeekendDays();
+    const defaultWeekendDays = await getWeekendDays();
+    const nowMinutes = getOfficeDateParts(new Date()).minutesOfDay;
 
-    if (isWeekend(today, weekendDays)) {
+    const [holidays, branchTimings, activeEmployees] = await Promise.all([
+      Holiday.findAll({ where: { date: today, is_optional: false } }),
+      BranchTiming.findAll(),
+      Employee.findAll({
+        where: {
+          employment_status: 'Active',
+          is_deleted: false,
+        },
+      }),
+    ]);
+
+    const timingByBranch = new Map(branchTimings.map((bt) => [Number(bt.branch_id), bt]));
+    const globalHoliday = holidays.find((h) => h.branch_id === null);
+    if (globalHoliday) {
       return 0;
     }
-
-    const holiday = await Holiday.findOne({ where: { date: today } });
-    if (holiday) {
-      return 0;
-    }
-
-    const activeEmployees = await Employee.findAll({
-      where: {
-        employment_status: 'Active',
-        is_deleted: false,
-      },
-    });
 
     let markedCount = 0;
 
     for (const emp of activeEmployees) {
+      const bt = emp.branch_id ? timingByBranch.get(Number(emp.branch_id)) : undefined;
+      let empWeekends = defaultWeekendDays;
+      if (bt?.weekend_days) {
+        try {
+          const parsed = JSON.parse(bt.weekend_days);
+          if (Array.isArray(parsed)) empWeekends = parsed;
+        } catch {
+          // keep default
+        }
+      }
+      if (isWeekend(today, empWeekends)) {
+        continue;
+      }
+      const empHoliday = emp.branch_id
+        ? holidays.find((h) => Number(h.branch_id) === Number(emp.branch_id))
+        : undefined;
+      if (empHoliday) {
+        continue;
+      }
+
+      const absentCutoffStr = bt?.absent_time || '11:00';
+      if (nowMinutes < parseTimeToMinutes(absentCutoffStr)) {
+        continue;
+      }
+
       const existing = await Attendance.findOne({
         where: { employee_id: emp.id, date: today },
       });
@@ -126,14 +153,18 @@ export const runAutoAbsentCheck = async (): Promise<number> => {
           notificationService.notifyAdmins(
             'Attendance',
             'Auto Absent Alert',
-            `${emp.full_name} was automatically marked Absent on ${today} (no Clock In before 11:00 AM).`,
-            '/attendance'
+            `${emp.full_name} was automatically marked Absent on ${today} (no Clock In before ${absentCutoffStr}).`,
+            '/attendance',
+            emp.branch_id ?? null
           ),
           auditLogService.log({
             userId: null,
             action: 'AUTO_ABSENT_MARKED',
             entityType: 'Attendance',
             entityId: emp.id,
+            module: 'Attendance',
+            affectedRecord: `${emp.full_name} (${today})`,
+            branchId: emp.branch_id ?? null,
             newValues: { employeeId: emp.id, date: today, status: 'Absent' },
           }),
         ]);

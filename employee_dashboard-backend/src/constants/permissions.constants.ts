@@ -1,4 +1,11 @@
 export const PERMISSIONS = {
+  // Super Admin governance permissions
+  MANAGE_BRANCHES: 'manage_branches',
+  MANAGE_ADMINS: 'manage_admins',
+  MANAGE_OFFICE_TIMINGS: 'manage_office_timings',
+  TRANSFER_EMPLOYEES: 'transfer_employees',
+  VIEW_ALL_BRANCHES: 'view_all_branches',
+  VIEW_AUDIT_LOGS: 'view_audit_logs',
   // Admin permissions
   MANAGE_EMPLOYEES: 'manage_employees',
   MANAGE_ATTENDANCE: 'manage_attendance',

@@ -31,15 +31,21 @@ import EmployeeHistory from './EmployeeHistory.model';
 import ProfileUpdateRequest from './ProfileUpdateRequest.model';
 import AuditLog from './AuditLog.model';
 import Setting from './Setting.model';
+import Branch from './Branch.model';
+import BranchTiming from './BranchTiming.model';
+import EmployeeTransfer from './EmployeeTransfer.model';
 
 export const initAllModels = (db: Sequelize = sequelize) => {
   Role.initModel(db);
   Permission.initModel(db);
   RolePermission.initModel(db);
+  Branch.initModel(db);
+  BranchTiming.initModel(db);
   Department.initModel(db);
   Designation.initModel(db);
   User.initModel(db);
   Employee.initModel(db);
+  EmployeeTransfer.initModel(db);
   Team.initModel(db);
   TeamMember.initModel(db);
   TeamLeaveRule.initModel(db);
@@ -176,6 +182,35 @@ export const initAllModels = (db: Sequelize = sequelize) => {
 
   // Audit Logs
   AuditLog.belongsTo(User, { foreignKey: 'user_id', as: 'actor' });
+  AuditLog.belongsTo(Branch, { foreignKey: 'branch_id', as: 'branch' });
+
+  // Multi-Branch Hierarchy Associations
+  Branch.hasOne(BranchTiming, { foreignKey: 'branch_id', as: 'timings' });
+  BranchTiming.belongsTo(Branch, { foreignKey: 'branch_id', as: 'branch' });
+
+  Branch.hasMany(User, { foreignKey: 'branch_id', as: 'users' });
+  User.belongsTo(Branch, { foreignKey: 'branch_id', as: 'branch' });
+
+  Branch.hasMany(Employee, { foreignKey: 'branch_id', as: 'employees' });
+  Employee.belongsTo(Branch, { foreignKey: 'branch_id', as: 'branch' });
+  Employee.belongsTo(User, { foreignKey: 'admin_id', as: 'branchAdmin' });
+
+  Branch.hasMany(Department, { foreignKey: 'branch_id', as: 'departments' });
+  Department.belongsTo(Branch, { foreignKey: 'branch_id', as: 'branch' });
+
+  Branch.hasMany(Designation, { foreignKey: 'branch_id', as: 'designations' });
+  Designation.belongsTo(Branch, { foreignKey: 'branch_id', as: 'branch' });
+
+  Branch.hasMany(Holiday, { foreignKey: 'branch_id', as: 'holidays' });
+  Holiday.belongsTo(Branch, { foreignKey: 'branch_id', as: 'branch' });
+
+  Employee.hasMany(EmployeeTransfer, { foreignKey: 'employee_id', as: 'transfers' });
+  EmployeeTransfer.belongsTo(Employee, { foreignKey: 'employee_id', as: 'employee' });
+  EmployeeTransfer.belongsTo(Branch, { foreignKey: 'from_branch_id', as: 'fromBranch' });
+  EmployeeTransfer.belongsTo(Branch, { foreignKey: 'to_branch_id', as: 'toBranch' });
+  EmployeeTransfer.belongsTo(User, { foreignKey: 'from_admin_user_id', as: 'fromAdmin' });
+  EmployeeTransfer.belongsTo(User, { foreignKey: 'to_admin_user_id', as: 'toAdmin' });
+  EmployeeTransfer.belongsTo(User, { foreignKey: 'transferred_by', as: 'transferredByUser' });
 };
 
 export {
@@ -183,6 +218,9 @@ export {
   Role,
   Permission,
   RolePermission,
+  Branch,
+  BranchTiming,
+  EmployeeTransfer,
   Department,
   Designation,
   User,

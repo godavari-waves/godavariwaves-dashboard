@@ -1,15 +1,22 @@
 import crypto from 'crypto';
-import { User, Role, Permission, Employee, Department, Designation } from '../models';
+import { User, Role, Permission, Employee, Department, Designation, Branch, BranchTiming } from '../models';
 import { AppError } from '../utils/appError.util';
 import { comparePassword, hashPassword } from '../utils/password.util';
+import { ROLES } from '../constants/roles.constants';
 import {
   generateAccessToken,
   generateRefreshToken,
   verifyRefreshToken,
   JwtUserPayload,
 } from '../utils/jwt.util';
-import { validateLoginEmail, validateLoginPassword } from '../validators/auth.validator';
+import {
+  validateAdminPassword,
+  validateLoginEmail,
+  validateLoginPassword,
+  validateStandardPassword,
+} from '../validators/auth.validator';
 import auditLogService from './auditLog.service';
+import emitHrmsSync from '../utils/syncEmitter.util';
 
 const MAX_FAILED_LOGIN_ATTEMPTS = 5;
 const LOGIN_LOCK_WINDOW_MS = 15 * 60 * 1000;
@@ -26,18 +33,40 @@ export class AuthService {
   private buildSafeUserResponse(user: User) {
     const roleObj = user.get('role') as (Role & { permissions?: Permission[] }) | undefined;
     const empObj = user.get('employee') as
-      | (Employee & { department?: Department; designation?: Designation; reportingManager?: Employee })
+      | (Employee & { department?: Department; designation?: Designation; reportingManager?: Employee; branch?: Branch & { timings?: BranchTiming } })
       | undefined;
+    const userBranch = user.get('branch') as (Branch & { timings?: BranchTiming }) | undefined;
+    const resolvedBranch = empObj?.branch || userBranch || null;
 
     const permissions = (roleObj?.permissions || []).map((p) => p.name);
+    const roleName = roleObj?.name || 'Employee';
+    const isSuperAdmin = roleName === 'Super Admin';
+    const branchId = isSuperAdmin ? null : (empObj?.branch_id ?? user.branch_id ?? resolvedBranch?.id ?? null);
 
     return {
       id: user.id,
       email: user.email,
-      role: roleObj?.name || 'Employee',
+      role: roleName,
       roleId: user.role_id,
+      isSuperAdmin,
+      branchId,
+      branch: resolvedBranch
+        ? {
+            id: resolvedBranch.id,
+            branchCode: resolvedBranch.branch_code,
+            name: resolvedBranch.name,
+            officeLocation: resolvedBranch.office_location,
+            city: resolvedBranch.city,
+            state: resolvedBranch.state,
+            country: resolvedBranch.country,
+            timezone: resolvedBranch.timezone,
+            status: resolvedBranch.status,
+            timings: resolvedBranch.timings ? resolvedBranch.timings.toJSON() : null,
+          }
+        : null,
       dashboardAccess: user.dashboard_access,
       isActive: user.is_active,
+      mustChangePassword: user.must_change_password,
       lastLoginAt: user.last_login_at,
       permissions,
       employee: empObj
@@ -55,7 +84,11 @@ export class AuthService {
             designationId: empObj.designation_id,
             designationTitle: empObj.designation?.title || null,
             reportingManagerId: empObj.reporting_manager_id,
-            reportingManagerName: empObj.reportingManager?.full_name || null,
+            reportingManagerName: empObj.reportingManager?.full_name || empObj.reporting_manager_name || null,
+            branchId: empObj.branch_id ?? branchId,
+            adminId: empObj.admin_id ?? null,
+            officeLocation: empObj.office_location || resolvedBranch?.office_location || null,
+            timezone: empObj.timezone || resolvedBranch?.timezone || 'Asia/Kolkata',
             joiningDate: empObj.joining_date,
             employmentType: empObj.employment_type,
             employmentStatus: empObj.employment_status,
@@ -70,12 +103,18 @@ export class AuthService {
       include: [
         { model: Role, as: 'role', include: [{ model: Permission, as: 'permissions' }] },
         {
+          model: Branch,
+          as: 'branch',
+          include: [{ model: BranchTiming, as: 'timings' }],
+        },
+        {
           model: Employee,
           as: 'employee',
           include: [
             { model: Department, as: 'department' },
             { model: Designation, as: 'designation' },
             { model: Employee, as: 'reportingManager', attributes: ['id', 'full_name', 'employee_code'] },
+            { model: Branch, as: 'branch', include: [{ model: BranchTiming, as: 'timings' }] },
           ],
         },
       ],
@@ -169,6 +208,10 @@ export class AuthService {
       this.recordFailedAttempt(trackerKey, normalizedEmail, 'Account inactive or access disabled', user.id, portal, ipAddress, userAgent);
       throw new AppError('Dashboard access is disabled or your account has been deactivated. Contact HR/Admin.', 403);
     }
+    if (user.is_locked) {
+      this.recordFailedAttempt(trackerKey, normalizedEmail, 'Account locked by Super Admin', user.id, portal, ipAddress, userAgent);
+      throw new AppError('Your account is locked. Contact the Super Admin.', 423);
+    }
 
     const linkedEmployee = user.get('employee') as Employee | undefined;
     if (linkedEmployee && (linkedEmployee.is_deleted || linkedEmployee.employment_status === 'Inactive' || linkedEmployee.employment_status === 'Terminated')) {
@@ -200,6 +243,7 @@ export class AuthService {
     const jwtPayload: JwtUserPayload = {
       userId: user.id,
       employeeId: safeUser.employee?.id ?? null,
+      branchId: safeUser.branchId,
       email: user.email,
       role: safeUser.role,
       dashboardAccess: user.dashboard_access,
@@ -218,12 +262,21 @@ export class AuthService {
 
     await auditLogService.log({
       userId: user.id,
-      action: 'LOGIN',
+      action: safeUser.role === 'Super Admin' ? 'SUPER_ADMIN_LOGIN' : safeUser.role === 'Admin' ? 'ADMIN_LOGIN' : 'EMPLOYEE_LOGIN',
       entityType: 'User',
       entityId: user.id,
+      module: 'Authentication',
+      affectedRecord: `${user.email} (${safeUser.role})`,
+      branchId: safeUser.branchId,
       newValues: { email: user.email, role: safeUser.role, portal: portal || 'auto' },
       ipAddress,
       userAgent,
+    });
+
+    emitHrmsSync('super_admin', 'USER_LOGGED_IN', {
+      userId: user.id,
+      branchId: safeUser.branchId,
+      role: safeUser.role,
     });
 
     return {
@@ -269,6 +322,7 @@ export class AuthService {
     const jwtPayload: JwtUserPayload = {
       userId: user.id,
       employeeId: safeUser.employee?.id ?? null,
+      branchId: safeUser.branchId,
       email: user.email,
       role: safeUser.role,
       dashboardAccess: user.dashboard_access,
@@ -282,6 +336,7 @@ export class AuthService {
   }
 
   public async logout(userId: number, ipAddress?: string) {
+    const user = await User.findByPk(userId, { attributes: ['id', 'email', 'branch_id'] });
     await User.update(
       { refresh_token_hash: null, active_session_id: null },
       { where: { id: userId } }
@@ -291,7 +346,14 @@ export class AuthService {
       action: 'LOGOUT',
       entityType: 'User',
       entityId: userId,
+      module: 'Authentication',
+      affectedRecord: user?.email || `User #${userId}`,
+      branchId: user?.branch_id ?? null,
       ipAddress,
+    });
+    emitHrmsSync('super_admin', 'USER_LOGGED_OUT', {
+      userId,
+      branchId: user?.branch_id ?? null,
     });
     return { loggedOut: true };
   }
@@ -334,7 +396,10 @@ export class AuthService {
       throw new AppError('New password cannot be the same as the current password.', 400);
     }
 
-    const passwordError = validateLoginPassword(newPassword);
+    const role = await Role.findByPk(user.role_id);
+    const passwordError = role?.name === ROLES.ADMIN
+      ? validateAdminPassword(newPassword)
+      : validateStandardPassword(newPassword);
     if (passwordError) throw new AppError(passwordError, 400);
 
     if (confirmPassword !== undefined && confirmPassword !== newPassword) {
@@ -342,7 +407,9 @@ export class AuthService {
     }
 
     user.password_hash = await hashPassword(newPassword);
-    user.refresh_token_hash = null;
+    const wasForcedChange = user.must_change_password;
+    user.must_change_password = false;
+    if (!wasForcedChange) user.refresh_token_hash = null;
     await user.save();
 
     const employee = user.get('employee') as Employee | undefined;

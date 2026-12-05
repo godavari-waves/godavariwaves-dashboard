@@ -231,10 +231,10 @@ erDiagram
 ## 4. Role & Permissions Architecture (RBAC Engine)
 
 ### Core Rules
-- **Strictly Two Roles**:
-  1. **Admin**: Complete system-wide unconstrained authority across every module. Admin permissions cannot be revoked or edited to protect governance integrity.
-  2. **Employee**: Access governed entirely by permissions explicitly granted by the Admin.
-- **No Super Admin**: Organizational authority rests directly with the Administrator.
+- **Organization hierarchy**: Super Admin → Admin → Employee.
+- **Super Admin**: Single organization-wide account; only this role can provision and govern branch Admin accounts and organization policy.
+- **Admin**: Branch-scoped authority over employees and HR operations within the assigned branch.
+- **Employee**: Access governed by assigned role permissions and branch policy.
 - **Permission Matrix**: Organized by modular capabilities:
   - **Employee Management**: `View`, `Create`, `Edit`, `Delete`, `Toggle Access`, `Reset Password`.
   - **Attendance Management**: `View Own`, `View All`, `Punch In/Out`, `Export Reports`.

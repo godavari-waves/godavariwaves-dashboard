@@ -6,6 +6,7 @@ import {
   LeaveRequest,
   Holiday,
   Setting,
+  Branch,
   Employee,
   Department,
   Designation,
@@ -66,7 +67,7 @@ export class LeaveService {
     return [0, 6];
   }
 
-  public async calculateLeaveDays(startDate: string, endDate: string) {
+  public async calculateLeaveDays(startDate: string, endDate: string, branchId?: number | null) {
     const allDates = getDateRange(startDate, endDate);
     if (allDates.length === 0) {
       throw new AppError('Invalid leave date range. End date must be on or after start date.', 400);
@@ -78,6 +79,7 @@ export class LeaveService {
         where: {
           date: { [Op.between]: [startDate, endDate] },
           is_optional: false,
+          ...(branchId ? { [Op.or]: [{ branch_id: null }, { branch_id: branchId }] } : {}),
         },
       }),
     ]);
@@ -541,7 +543,8 @@ export class LeaveService {
       'Leave',
       'New Leave Application',
       `${emp?.full_name || 'An employee'} applied for ${calc.totalDays} day(s) of ${leaveType.name} (${dto.start_date} to ${dto.end_date}).`,
-      '/admin/leaves'
+      '/admin/leaves',
+      emp?.branch_id ?? null
     );
 
     await auditLogService.log({
@@ -549,10 +552,17 @@ export class LeaveService {
       action: 'APPLY_LEAVE',
       entityType: 'LeaveRequest',
       entityId: leaveRequest.id,
+      module: 'Leave Management',
+      affectedRecord: `${emp?.full_name || 'Employee'} (${leaveType.name})`,
+      branchId: emp?.branch_id ?? null,
       newValues: { leaveType: leaveType.name, startDate: dto.start_date, endDate: dto.end_date, totalDays: calc.totalDays },
     });
 
-    emitHrmsSync('leave', 'APPLIED', { employeeId, leaveRequestId: leaveRequest.id });
+    emitHrmsSync('leave', 'APPLIED', {
+      employeeId,
+      branchId: emp?.branch_id ?? null,
+      leaveRequestId: leaveRequest.id,
+    });
     return LeaveRequest.findByPk(leaveRequest.id, {
       include: [{ model: LeaveType, as: 'leaveType' }],
     });
@@ -611,13 +621,19 @@ export class LeaveService {
     return request;
   }
 
-  public async adminListLeaveRequests(filters: { status?: string; departmentId?: number; employeeId?: number }) {
+  public async adminListLeaveRequests(filters: {
+    status?: string;
+    departmentId?: number;
+    employeeId?: number;
+    branchId?: number | null;
+  }) {
     const where: Record<string, unknown> = {};
     if (filters.status && filters.status !== 'All') where.status = filters.status;
     if (filters.employeeId) where.employee_id = filters.employeeId;
 
-    const empWhere: Record<string, unknown> = {};
+    const empWhere: Record<string, unknown> = { is_deleted: false };
     if (filters.departmentId) empWhere.department_id = filters.departmentId;
+    if (filters.branchId) empWhere.branch_id = filters.branchId;
 
     const requests = await LeaveRequest.findAll({
       where,
@@ -626,9 +642,10 @@ export class LeaveService {
         {
           model: Employee,
           as: 'employee',
-          where: Object.keys(empWhere).length ? empWhere : undefined,
-          attributes: ['id', 'employee_code', 'full_name', 'company_email', 'phone', 'department_id', 'designation_id', 'profile_picture'],
+          where: empWhere,
+          attributes: ['id', 'user_id', 'employee_code', 'full_name', 'company_email', 'phone', 'department_id', 'designation_id', 'branch_id', 'office_location', 'profile_picture'],
           include: [
+            { model: Branch, as: 'branch', attributes: ['id', 'name', 'branch_code'] },
             { model: Department, as: 'department', attributes: ['id', 'name'] },
             { model: Designation, as: 'designation', attributes: ['id', 'title'] },
           ],
@@ -691,12 +708,17 @@ export class LeaveService {
     leaveRequestId: number,
     adminUserId: number,
     action: 'Approved' | 'Rejected',
-    rejectionReason?: string
+    rejectionReason?: string,
+    branchIdScope?: number | null
   ) {
     const request = await LeaveRequest.findByPk(leaveRequestId, {
       include: [{ model: LeaveType, as: 'leaveType' }],
     });
     if (!request) throw new AppError('Leave request not found.', 404);
+    const targetEmpCheck = await Employee.findByPk(request.employee_id, { attributes: ['id', 'full_name', 'branch_id'] });
+    if (branchIdScope && targetEmpCheck && Number(targetEmpCheck.branch_id) !== Number(branchIdScope)) {
+      throw new AppError('Forbidden: Cannot review leave requests from another branch.', 403);
+    }
     if (request.status !== 'Pending') {
       throw new AppError(`This leave request is already ${request.status.toLowerCase()}.`, 400);
     }
@@ -840,12 +862,13 @@ export class LeaveService {
       '/employee/leaves'
     );
 
-    const targetEmp = await Employee.findByPk(request.employee_id, { attributes: ['full_name'] });
+    const targetEmp = await Employee.findByPk(request.employee_id, { attributes: ['full_name', 'branch_id'] });
     await notificationService.notifyAdmins(
       'Leave',
       `Leave ${action}`,
       `${targetEmp?.full_name || 'Employee'}'s ${leaveTypeObj?.name || 'leave'} (${request.start_date} to ${request.end_date}) was ${action.toLowerCase()}.`,
-      '/leaves'
+      '/leaves',
+      targetEmp?.branch_id ?? null
     );
 
     await auditLogService.log({
@@ -853,22 +876,35 @@ export class LeaveService {
       action: `LEAVE_${action.toUpperCase()}`,
       entityType: 'LeaveRequest',
       entityId: request.id,
+      module: 'Leave Management',
+      affectedRecord: `${targetEmp?.full_name || 'Employee'} (${request.start_date} - ${request.end_date})`,
+      branchId: targetEmp?.branch_id ?? null,
       newValues: { status: action, rejectionReason },
     });
 
     emitHrmsSync('leave', `REVIEWED_${action.toUpperCase()}`, {
       employeeId: request.employee_id,
+      branchId: targetEmp?.branch_id ?? null,
       leaveRequestId: request.id,
       status: action,
     });
     return request;
   }
 
-  public async adminRevokeLeave(leaveRequestId: number, adminUserId: number, reason?: string) {
+  public async adminRevokeLeave(
+    leaveRequestId: number,
+    adminUserId: number,
+    reason?: string,
+    branchIdScope?: number | null
+  ) {
     const request = await LeaveRequest.findByPk(leaveRequestId, {
       include: [{ model: LeaveType, as: 'leaveType' }],
     });
     if (!request) throw new AppError('Leave request not found.', 404);
+    const revokeTargetEmp = await Employee.findByPk(request.employee_id, { attributes: ['id', 'full_name', 'branch_id'] });
+    if (branchIdScope && revokeTargetEmp && Number(revokeTargetEmp.branch_id) !== Number(branchIdScope)) {
+      throw new AppError('Forbidden: Cannot revoke leave requests from another branch.', 403);
+    }
     if (request.status !== 'Approved') {
       throw new AppError('Only approved leave requests can be cancelled or revoked.', 400);
     }
@@ -921,12 +957,13 @@ export class LeaveService {
       '/employee/leaves'
     );
 
-    const targetEmpRevoke = await Employee.findByPk(request.employee_id, { attributes: ['full_name'] });
+    const targetEmpRevoke = await Employee.findByPk(request.employee_id, { attributes: ['full_name', 'branch_id'] });
     await notificationService.notifyAdmins(
       'Leave',
       'Leave Cancelled',
       `${targetEmpRevoke?.full_name || 'Employee'}'s approved ${leaveTypeObj?.name || 'leave'} (${request.start_date} to ${request.end_date}) was cancelled.`,
-      '/leaves'
+      '/leaves',
+      targetEmpRevoke?.branch_id ?? null
     );
 
     await auditLogService.log({
@@ -934,11 +971,15 @@ export class LeaveService {
       action: 'LEAVE_REVOKED',
       entityType: 'LeaveRequest',
       entityId: request.id,
+      module: 'Leave Management',
+      affectedRecord: `${targetEmpRevoke?.full_name || 'Employee'} (${request.start_date} - ${request.end_date})`,
+      branchId: targetEmpRevoke?.branch_id ?? null,
       newValues: { status: 'Cancelled', reason: revokeReason },
     });
 
     emitHrmsSync('leave', 'REVOKED', {
       employeeId: request.employee_id,
+      branchId: targetEmpRevoke?.branch_id ?? null,
       leaveRequestId: request.id,
       status: 'Cancelled',
     });

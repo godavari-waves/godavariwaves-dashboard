@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Clock,
   LogIn,
@@ -7,13 +8,14 @@ import {
 } from 'lucide-react';
 import { apiClient, extractApiError } from '../../../api/apiClient';
 import { useToast } from '../../../providers/ToastProvider';
+import { useAuth } from '../../../context/AuthContext';
 import { useLiveSync } from '../../../hooks/useLiveSync';
 import {
   calculateLateMinutesFromClockIn,
   formatLateDuration,
   formatTime12Hour,
   formatWorkingDuration,
-  formatWorkingTimer,
+  formatAttendanceWorkingTimer,
 } from '../../../helpers/attendance.helper';
 import {
   PageTransition,
@@ -28,6 +30,7 @@ import { AttendanceRecord } from '../../../types/user.types';
 
 export const EmployeeAttendancePage: React.FC = () => {
   const { showToast } = useToast();
+  const { user } = useAuth();
   const [todayRecord, setTodayRecord] = useState<AttendanceRecord | null>(null);
   const [history, setHistory] = useState<AttendanceRecord[]>([]);
   const [monthlySummary, setMonthlySummary] = useState({
@@ -180,7 +183,7 @@ export const EmployeeAttendancePage: React.FC = () => {
 
   const workingDisplay =
     todayRecord?.clock_in && !todayRecord?.clock_out
-      ? formatWorkingTimer(todayRecord.clock_in, nowMs)
+      ? formatAttendanceWorkingTimer(todayRecord, nowMs)
       : todayRecord?.working_duration ||
         formatWorkingDuration(todayRecord?.working_minutes, todayRecord?.working_hours, '0 Minutes');
 
@@ -198,6 +201,24 @@ export const EmployeeAttendancePage: React.FC = () => {
           Export Excel
         </Button>
       </div>
+
+      {/* Inherited Branch & Office Timings Banner */}
+      {user?.branch && (
+        <Card className="p-4 bg-[#EFF6FF]/60 border-[#BFDBFE]">
+          <div className="flex flex-wrap items-center justify-between gap-3 text-[12px]">
+            <div>
+              <span className="font-bold text-[#1E3A8A]">{user.branch.name}</span>
+              <span className="mx-2 text-slate-300">|</span>
+              <span className="text-slate-600">{user.branch.officeLocation} ({user.branch.timezone})</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-4 font-medium text-slate-700">
+              <span>Shift: {user.branch.timings?.office_start_time || '09:30'} – {user.branch.timings?.office_end_time || '18:30'}</span>
+              <span>Late Mark: {user.branch.timings?.late_mark_time || '09:45'} (Grace {user.branch.timings?.grace_period_minutes ?? 15}m)</span>
+              <span>Manager: {user.employee?.reportingManagerName || 'Branch Admin'}</span>
+            </div>
+          </div>
+        </Card>
+      )}
 
       {/* Today's Action Banner */}
       <Card className="p-6">
@@ -237,23 +258,31 @@ export const EmployeeAttendancePage: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            <Button
-              onClick={handleClockIn}
-              disabled={Boolean(todayRecord?.clock_in)}
-              loading={actionLoading}
-            >
-              <LogIn className="w-4 h-4" />
-              Clock In
-            </Button>
-            <Button
-              variant="danger"
-              onClick={handleClockOut}
-              disabled={!todayRecord?.clock_in || Boolean(todayRecord?.clock_out)}
-              loading={actionLoading}
-            >
-              <LogOut className="w-4 h-4" />
-              Clock Out
-            </Button>
+            {user?.role === 'Employee' ? (
+              <Link className="text-sm font-semibold text-blue-700 underline" to="/employee/dashboard">
+                Open today’s attendance
+              </Link>
+            ) : (
+              <>
+                <Button
+                  onClick={handleClockIn}
+                  disabled={Boolean(todayRecord?.clock_in)}
+                  loading={actionLoading}
+                >
+                  <LogIn className="w-4 h-4" />
+                  Clock In
+                </Button>
+                <Button
+                  variant="danger"
+                  onClick={handleClockOut}
+                  disabled={!todayRecord?.clock_in || Boolean(todayRecord?.clock_out)}
+                  loading={actionLoading}
+                >
+                  <LogOut className="w-4 h-4" />
+                  Clock Out
+                </Button>
+              </>
+            )}
           </div>
         </div>
       </Card>
@@ -305,8 +334,10 @@ export const EmployeeAttendancePage: React.FC = () => {
               <thead>
                 <tr>
                   <th className="gw-table-th px-6 py-3.5">Date</th>
-                  <th className="gw-table-th px-6 py-3.5">Login Time</th>
-                  <th className="gw-table-th px-6 py-3.5">Logout Time</th>
+                  <th className="gw-table-th px-6 py-3.5">Morning Clock-In</th>
+                  <th className="gw-table-th px-6 py-3.5">Afternoon Clock-In</th>
+                  <th className="gw-table-th px-6 py-3.5">Afternoon Clock-Out</th>
+                  <th className="gw-table-th px-6 py-3.5">Evening Clock-Out</th>
                   <th className="gw-table-th px-6 py-3.5">Working Hours</th>
                   <th className="gw-table-th px-6 py-3.5">Late Duration</th>
                   <th className="gw-table-th px-6 py-3.5">Status</th>
@@ -317,20 +348,17 @@ export const EmployeeAttendancePage: React.FC = () => {
                   <tr key={r.id} className="hover:bg-[#F8FAFC] transition">
                     <td className="px-6 py-4 font-semibold text-[#111827]">{r.date}</td>
                     <td className="px-6 py-4 text-[#374151]">{formatTime(r.clock_in)}</td>
+                    <td className="px-6 py-4 text-[#374151]">{formatTime(r.afternoon_clock_in)}</td>
+                    <td className="px-6 py-4 text-[#374151]">{formatTime(r.afternoon_clock_out)}</td>
                     <td className="px-6 py-4 text-[#374151]">{formatTime(r.clock_out)}</td>
                     <td className="px-6 py-4 font-medium text-[#2563EB]">
                       {r.clock_in && !r.clock_out
-                        ? formatWorkingTimer(r.clock_in, nowMs)
+                        ? formatAttendanceWorkingTimer(r, nowMs)
                         : formatWorkingDuration(r.working_minutes, r.working_hours, '0h 00m')}
                     </td>
                     <td className="px-6 py-4 text-[#6B7280]">
                       {r.clock_in
-                        ? r.late_duration ||
-                          formatLateDuration(
-                            !r.is_corrected && Number(r.late_minutes || 0) === 0
-                              ? calculateLateMinutesFromClockIn(r.clock_in, r.late_minutes)
-                              : r.late_minutes || 0
-                          )
+                        ? formatLateDuration(r.late_minutes ?? 0)
                         : '—'}
                     </td>
                     <td className="px-6 py-4">

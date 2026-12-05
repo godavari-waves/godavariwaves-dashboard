@@ -58,8 +58,8 @@ export const validateLoginPassword = (value: string): string => {
   if (/\s/.test(value)) {
     return 'Password cannot contain spaces.';
   }
-  if (value.length < 8) {
-    return 'Password must contain at least 8 characters.';
+  if (value.length < 6) {
+    return 'Password must contain at least 6 characters.';
   }
   if (!/[A-Z]/.test(value)) {
     return 'Password must include at least one uppercase letter.';
@@ -127,11 +127,18 @@ function LoginForm({ portal }: LoginFormProps) {
     setIsLoading(true);
     try {
       const user = await login(email, password, true, portal);
+      if (user.mustChangePassword) {
+        navigate('/change-password-required', { replace: true });
+        return;
+      }
+      const isSuperAdminUser = user.role === 'Super Admin';
       const isAdminUser =
         (user.role === 'Admin' || user.role === 'HR') &&
         (user.dashboardAccess === 'admin' || user.dashboardAccess === 'both');
 
-      if (isAdminUser) {
+      if (isSuperAdminUser) {
+        navigate('/super-admin', { replace: true });
+      } else if (isAdminUser) {
         navigate('/admin', { replace: true });
       } else {
         navigate('/employee/dashboard', { replace: true });

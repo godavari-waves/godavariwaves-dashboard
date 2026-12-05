@@ -10,7 +10,7 @@ export const AUTH_EMAIL_ERRORS = {
 export const AUTH_PASSWORD_ERRORS = {
   REQUIRED: 'Password is required.',
   NO_SPACES: 'Password cannot contain spaces.',
-  MIN_LENGTH: 'Password must contain at least 8 characters.',
+  MIN_LENGTH: 'Password must contain at least 6 characters.',
   UPPERCASE: 'Password must include at least one uppercase letter.',
   LOWERCASE: 'Password must include at least one lowercase letter.',
   DIGIT: 'Password must include at least one numeric digit.',
@@ -56,14 +56,26 @@ export function validateLoginEmail(rawEmail: unknown): string | null {
 }
 
 export function validateLoginPassword(rawPassword: unknown): string | null {
+  return validatePasswordStrength(rawPassword, 6);
+}
+
+export function validateAdminPassword(rawPassword: unknown): string | null {
+  return validatePasswordStrength(rawPassword, 6);
+}
+
+export function validateStandardPassword(rawPassword: unknown): string | null {
+  return validatePasswordStrength(rawPassword, 8);
+}
+
+function validatePasswordStrength(rawPassword: unknown, minimumLength: number): string | null {
   if (typeof rawPassword !== 'string' || rawPassword.length === 0) {
     return AUTH_PASSWORD_ERRORS.REQUIRED;
   }
   if (/\s/.test(rawPassword)) {
     return AUTH_PASSWORD_ERRORS.NO_SPACES;
   }
-  if (rawPassword.length < 8) {
-    return AUTH_PASSWORD_ERRORS.MIN_LENGTH;
+  if (rawPassword.length < minimumLength) {
+    return `Password must contain at least ${minimumLength} characters.`;
   }
   if (!/[A-Z]/.test(rawPassword)) {
     return AUTH_PASSWORD_ERRORS.UPPERCASE;
@@ -76,6 +88,21 @@ export function validateLoginPassword(rawPassword: unknown): string | null {
   }
   if (!/[^A-Za-z0-9\s]/.test(rawPassword)) {
     return AUTH_PASSWORD_ERRORS.SPECIAL_CHAR;
+  }
+  return null;
+}
+
+export function validateAdminEmail(rawEmail: unknown): string | null {
+  if (typeof rawEmail !== 'string' || rawEmail.trim().length === 0 || /\s/.test(rawEmail)) {
+    return 'Enter a valid company email address ending in .com.';
+  }
+  const email = rawEmail.trim();
+  if (validateLoginEmail(email)) {
+    return 'Enter a valid company email address ending in .com.';
+  }
+  const domain = email.split('@')[1];
+  if (!domain.toLowerCase().endsWith('.com')) {
+    return 'Company email must end in .com.';
   }
   return null;
 }

@@ -2,11 +2,13 @@ import { Request, Response, NextFunction } from 'express';
 import employeeService from '../../services/employee.service';
 import { sendSuccess } from '../../utils/apiResponse.util';
 import { AppError } from '../../utils/appError.util';
+import { getBranchScope } from '../../middlewares/role.middleware';
 
 export class EmployeeController {
-  public async getMetadata(_req: Request, res: Response, next: NextFunction): Promise<void> {
+  public async getMetadata(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const data = await employeeService.getMetadata();
+      const scope = getBranchScope(req.user, req.query.branchId as string | undefined);
+      const data = await employeeService.getMetadata(scope.branchId);
       sendSuccess(res, data, 'Organization metadata retrieved');
     } catch (error) {
       next(error);
@@ -28,9 +30,10 @@ export class EmployeeController {
     }
   }
 
-  public async getAdminDashboard(_req: Request, res: Response, next: NextFunction): Promise<void> {
+  public async getAdminDashboard(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const data = await employeeService.getAdminDashboardOverview();
+      const scope = getBranchScope(req.user, req.query.branchId as string | undefined);
+      const data = await employeeService.getAdminDashboardOverview(scope.branchId);
       sendSuccess(res, data, 'Admin dashboard loaded');
     } catch (error) {
       next(error);
@@ -39,9 +42,11 @@ export class EmployeeController {
 
   public async listEmployees(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      const scope = getBranchScope(req.user, req.query.branchId as string | undefined);
       const result = await employeeService.listEmployees({
         search: req.query.search as string | undefined,
         departmentId: req.query.departmentId ? Number(req.query.departmentId) : undefined,
+        branchId: scope.branchId,
         status: req.query.status as string | undefined,
         includeDeleted: req.query.includeDeleted === 'true' || req.query.includeDeleted === '1',
         page: req.query.page ? Number(req.query.page) : 1,
@@ -56,7 +61,8 @@ export class EmployeeController {
   public async getEmployeeById(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const id = Number(req.params.id);
-      const emp = await employeeService.getEmployeeById(id);
+      const scope = getBranchScope(req.user);
+      const emp = await employeeService.getEmployeeById(id, false, scope.branchId);
       sendSuccess(res, emp, 'Employee details fetched');
     } catch (error) {
       next(error);
@@ -79,7 +85,8 @@ export class EmployeeController {
   public async updateEmployee(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const id = Number(req.params.id);
-      const result = await employeeService.updateEmployee(id, req.body, req.user!.userId);
+      const scope = getBranchScope(req.user);
+      const result = await employeeService.updateEmployee(id, req.body, req.user!.userId, scope.branchId);
       sendSuccess(res, result, 'Employee updated successfully');
     } catch (error) {
       next(error);
@@ -88,7 +95,8 @@ export class EmployeeController {
 
   public async activateEmployee(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const result = await employeeService.activateEmployee(Number(req.params.id), req.user!.userId);
+      const scope = getBranchScope(req.user);
+      const result = await employeeService.activateEmployee(Number(req.params.id), req.user!.userId, scope.branchId);
       sendSuccess(res, result, 'Employee activated successfully');
     } catch (error) {
       next(error);
@@ -97,10 +105,12 @@ export class EmployeeController {
 
   public async deactivateEmployee(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      const scope = getBranchScope(req.user);
       const result = await employeeService.deactivateEmployee(
         Number(req.params.id),
         req.body?.reason || req.body?.inactivity_reason || 'Deactivated',
-        req.user!.userId
+        req.user!.userId,
+        scope.branchId
       );
       sendSuccess(res, result, 'Employee deactivated successfully');
     } catch (error) {
@@ -113,10 +123,12 @@ export class EmployeeController {
       if (typeof req.body?.enabled !== 'boolean') {
         throw new AppError('Boolean "enabled" field is required.', 400);
       }
+      const scope = getBranchScope(req.user);
       const result = await employeeService.toggleDashboardAccess(
         Number(req.params.id),
         req.body.enabled,
-        req.user!.userId
+        req.user!.userId,
+        scope.branchId
       );
       sendSuccess(res, result, 'Employee dashboard access updated');
     } catch (error) {
@@ -126,11 +138,13 @@ export class EmployeeController {
 
   public async resetPassword(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      const scope = getBranchScope(req.user);
       const result = await employeeService.resetEmployeePassword(
         Number(req.params.id),
         req.body?.newPassword ?? req.body?.password,
         req.user!.userId,
-        req.body?.confirmPassword ?? req.body?.confirm_password
+        req.body?.confirmPassword ?? req.body?.confirm_password,
+        scope.branchId
       );
       sendSuccess(res, result, 'Employee password reset successfully');
     } catch (error) {
@@ -140,8 +154,9 @@ export class EmployeeController {
 
   public async softDeleteEmployee(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const result = await employeeService.softDeleteEmployee(Number(req.params.id), req.user!.userId);
-      sendSuccess(res, result, 'Employee soft-deleted successfully');
+      const scope = getBranchScope(req.user);
+      const result = await employeeService.softDeleteEmployee(Number(req.params.id), req.user!.userId, scope.branchId);
+      sendSuccess(res, result, 'Employee deleted permanently');
     } catch (error) {
       next(error);
     }
@@ -149,7 +164,8 @@ export class EmployeeController {
 
   public async restoreEmployee(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const result = await employeeService.restoreEmployee(Number(req.params.id), req.user!.userId);
+      const scope = getBranchScope(req.user);
+      const result = await employeeService.restoreEmployee(Number(req.params.id), req.user!.userId, scope.branchId);
       sendSuccess(res, result, 'Employee restored successfully');
     } catch (error) {
       next(error);
@@ -162,11 +178,13 @@ export class EmployeeController {
       if (!Array.isArray(ids) || !action) {
         throw new AppError('Employee "ids" array and "action" are required.', 400);
       }
+      const scope = getBranchScope(req.user);
       const result = await employeeService.bulkAction(
         ids.map(Number),
         action,
         req.user!.userId,
-        reason
+        reason,
+        scope.branchId
       );
       sendSuccess(res, result, 'Bulk action completed');
     } catch (error) {

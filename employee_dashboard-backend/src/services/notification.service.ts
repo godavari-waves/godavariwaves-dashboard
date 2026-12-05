@@ -1,7 +1,7 @@
 import { Op } from 'sequelize';
 import { Notification, User, Role, Employee } from '../models';
 import { getIO } from '../config/socket.config';
-import { ADMIN_ROLES } from '../constants/roles.constants';
+import { ADMIN_ROLES, BRANCH_ADMIN_ROLES } from '../constants/roles.constants';
 import { NotificationAttributes } from '../models/Notification.model';
 import { AppError } from '../utils/appError.util';
 import emitHrmsSync from '../utils/syncEmitter.util';
@@ -41,13 +41,23 @@ export class NotificationService {
     category: NotificationAttributes['category'],
     title: string,
     message: string,
-    linkUrl?: string
+    linkUrl?: string,
+    branchId?: number | null
   ): Promise<void> {
-    const adminRoles = await Role.findAll({ where: { name: { [Op.in]: [...ADMIN_ROLES] } } });
+    const roleNames = branchId ? [...BRANCH_ADMIN_ROLES] : [...ADMIN_ROLES];
+    const adminRoles = await Role.findAll({ where: { name: { [Op.in]: roleNames } } });
     const roleIds = adminRoles.map((r) => r.id);
     if (roleIds.length === 0) return;
 
-    const admins = await User.findAll({ where: { role_id: { [Op.in]: roleIds }, is_active: true } });
+    const adminWhere: Record<string, unknown> = {
+      role_id: { [Op.in]: roleIds },
+      is_active: true,
+    };
+    if (branchId) {
+      adminWhere.branch_id = branchId;
+    }
+
+    const admins = await User.findAll({ where: adminWhere });
     await Promise.all(
       admins.map((admin) =>
         this.create({
@@ -56,13 +66,18 @@ export class NotificationService {
           title,
           message,
           linkUrl: linkUrl || null,
-          metadata: { audience: 'admins' },
+          metadata: { audience: 'admins', ...(branchId ? { branchId } : {}) },
         })
       )
     );
     const io = getIO();
     if (io) {
-      io.to('admins').emit('notification:new', { category, title, message, link_url: linkUrl || null });
+      const payload = { category, title, message, link_url: linkUrl || null };
+      if (branchId) {
+        io.to(`admins_branch_${branchId}`).to('super_admins').emit('notification:new', payload);
+      } else {
+        io.to('admins').emit('notification:new', payload);
+      }
     }
   }
 

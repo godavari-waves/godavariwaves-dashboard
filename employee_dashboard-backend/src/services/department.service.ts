@@ -21,11 +21,17 @@ import auditLogService from './auditLog.service';
 import notificationService from './notification.service';
 
 export class DepartmentService {
+  private ensureDeptBranchScope(dept: Department, branchIdScope?: number | null) {
+    if (branchIdScope && Number(dept.branch_id) !== Number(branchIdScope)) {
+      throw new AppError('Forbidden: Cannot access or modify departments from another branch.', 403);
+    }
+  }
+
   private async ensureDepartmentTeam(dept: Department): Promise<Team> {
     const existing = await Team.findOne({ where: { department_id: dept.id } });
     if (existing) return existing;
 
-    const code = `DEPT-${dept.code || dept.id}`.slice(0, 30);
+    const code = `DEPT-${dept.branch_id ? `B${dept.branch_id}-` : ''}${dept.code || dept.id}`.slice(0, 30);
     const [team] = await Team.findOrCreate({
       where: { code },
       defaults: {
@@ -39,16 +45,24 @@ export class DepartmentService {
     return team;
   }
 
-  public async listDepartments() {
+  public async listDepartments(branchId?: number | null) {
     const today = getTodayDateString();
+    const deptWhere: Record<string, unknown> = {};
+    const empWhere: Record<string, unknown> = { is_deleted: false, employment_status: 'Active' };
+    if (branchId) {
+      deptWhere.branch_id = branchId;
+      empWhere.branch_id = branchId;
+    }
+
     const [departments, todayAttendance] = await Promise.all([
       Department.findAll({
+        where: deptWhere,
         include: [
           { model: Designation, as: 'designations', where: { status: 'Active' }, required: false },
           {
             model: Employee,
             as: 'employees',
-            where: { is_deleted: false, employment_status: 'Active' },
+            where: empWhere,
             required: false,
             attributes: ['id', 'employee_code', 'full_name', 'company_email', 'phone', 'profile_picture', 'employment_status', 'designation_id', 'department_id', 'joining_date'],
             include: [{ model: Designation, as: 'designation', attributes: ['id', 'title'] }],
@@ -158,8 +172,8 @@ export class DepartmentService {
     });
   }
 
-  public async getDepartmentById(id: number) {
-    const all = await this.listDepartments();
+  public async getDepartmentById(id: number, branchIdScope?: number | null) {
+    const all = await this.listDepartments(branchIdScope);
     const dept = all.find((d) => Number((d as Record<string, unknown>).id) === Number(id));
     if (!dept) throw new AppError('Department not found.', 404);
     return dept;
@@ -174,12 +188,27 @@ export class DepartmentService {
       monthly_target?: string;
       active_projects_count?: number;
       status?: 'Active' | 'Inactive';
-    }
+      branch_id?: number | null;
+    },
+    branchIdScope?: number | null
   ) {
     if (!dto.name?.trim()) throw new AppError('Department name is required.', 400);
+    const branchId = branchIdScope ?? dto.branch_id ?? null;
     const code = (dto.code?.trim() || dto.name.trim().replace(/[^A-Za-z]/g, '').slice(0, 4).toUpperCase() || `D${Date.now() % 1000}`);
 
+    const dupDept = await Department.findOne({
+      where: {
+        branch_id: branchId,
+        [Op.or]: [{ name: dto.name.trim() }, { code }],
+      },
+    });
+    if (dupDept) {
+      throw new AppError(`Department "${dto.name}" or code "${code}" already exists in this branch.`, 409);
+    }
+
     const dept = await Department.create({
+      branch_id: branchId,
+      created_by_user_id: adminUserId,
       name: dto.name.trim(),
       code,
       description: dto.description?.trim() || null,
@@ -195,11 +224,14 @@ export class DepartmentService {
       action: 'CREATE_DEPARTMENT',
       entityType: 'Department',
       entityId: dept.id,
+      module: 'Departments',
+      affectedRecord: `${dept.name} (${dept.code})`,
+      branchId,
       newValues: { name: dept.name, code: dept.code },
     });
 
-    emitHrmsSync('department', 'CREATED', { departmentId: dept.id });
-    return this.getDepartmentById(dept.id);
+    emitHrmsSync('department', 'CREATED', { departmentId: dept.id, branchId });
+    return this.getDepartmentById(dept.id, branchId);
   }
 
   public async updateDepartment(
@@ -211,10 +243,12 @@ export class DepartmentService {
       monthly_target: string;
       active_projects_count: number;
       status: 'Active' | 'Inactive';
-    }>
+    }>,
+    branchIdScope?: number | null
   ) {
     const dept = await Department.findByPk(id);
     if (!dept) throw new AppError('Department not found.', 404);
+    this.ensureDeptBranchScope(dept, branchIdScope);
 
     const oldVal = { name: dept.name, description: dept.description, monthly_target: dept.monthly_target, status: dept.status };
     if (dto.name !== undefined) dept.name = dto.name.trim();
@@ -229,17 +263,21 @@ export class DepartmentService {
       action: 'UPDATE_DEPARTMENT',
       entityType: 'Department',
       entityId: dept.id,
+      module: 'Departments',
+      affectedRecord: `${dept.name} (${dept.code})`,
+      branchId: dept.branch_id ?? null,
       oldValues: oldVal,
       newValues: dto,
     });
 
-    emitHrmsSync('department', 'UPDATED', { departmentId: dept.id });
-    return this.getDepartmentById(dept.id);
+    emitHrmsSync('department', 'UPDATED', { departmentId: dept.id, branchId: dept.branch_id });
+    return this.getDepartmentById(dept.id, dept.branch_id);
   }
 
-  public async deleteDepartment(id: number, adminUserId: number) {
+  public async deleteDepartment(id: number, adminUserId: number, branchIdScope?: number | null) {
     const dept = await Department.findByPk(id);
     if (!dept) throw new AppError('Department not found.', 404);
+    this.ensureDeptBranchScope(dept, branchIdScope);
 
     const assignedCount = await Employee.count({
       where: { department_id: id, is_deleted: false },
@@ -275,11 +313,14 @@ export class DepartmentService {
       action: 'DELETE_DEPARTMENT',
       entityType: 'Department',
       entityId: id,
+      module: 'Departments',
+      affectedRecord: deptName,
+      branchId: dept.branch_id ?? null,
       oldValues: { name: deptName },
     });
 
-    emitHrmsSync('department', 'DELETED', { departmentId: id });
-    emitHrmsSync('employee', 'DEPARTMENT_DELETED', { departmentId: id });
+    emitHrmsSync('department', 'DELETED', { departmentId: id, branchId: dept.branch_id });
+    emitHrmsSync('employee', 'DEPARTMENT_DELETED', { departmentId: id, branchId: dept.branch_id });
     return { deleted: true, departmentId: id };
   }
 
@@ -287,9 +328,15 @@ export class DepartmentService {
    * Assign an active employee as a Team Lead for their department (reusing Team + TeamMember).
    * Enforces: active status, same department, no duplicate lead assignment.
    */
-  public async assignTeamLead(departmentId: number, employeeId: number, adminUserId: number) {
+  public async assignTeamLead(
+    departmentId: number,
+    employeeId: number,
+    adminUserId: number,
+    branchIdScope?: number | null
+  ) {
     const dept = await Department.findByPk(departmentId);
     if (!dept) throw new AppError('Department not found.', 404);
+    this.ensureDeptBranchScope(dept, branchIdScope);
 
     const emp = await Employee.findOne({ where: { id: employeeId, is_deleted: false } });
     if (!emp) throw new AppError('Employee not found.', 404);
@@ -337,16 +384,25 @@ export class DepartmentService {
       action: 'ASSIGN_TEAM_LEAD',
       entityType: 'Department',
       entityId: dept.id,
+      module: 'Departments',
+      affectedRecord: `${emp.full_name} -> ${dept.name}`,
+      branchId: dept.branch_id ?? null,
       newValues: { employeeId: emp.id, employeeName: emp.full_name, department: dept.name },
     });
 
-    emitHrmsSync('department', 'UPDATED', { departmentId: dept.id });
-    return this.getDepartmentById(dept.id);
+    emitHrmsSync('department', 'UPDATED', { departmentId: dept.id, branchId: dept.branch_id });
+    return this.getDepartmentById(dept.id, dept.branch_id);
   }
 
-  public async removeTeamLead(departmentId: number, employeeId: number, adminUserId: number) {
+  public async removeTeamLead(
+    departmentId: number,
+    employeeId: number,
+    adminUserId: number,
+    branchIdScope?: number | null
+  ) {
     const dept = await Department.findByPk(departmentId);
     if (!dept) throw new AppError('Department not found.', 404);
+    this.ensureDeptBranchScope(dept, branchIdScope);
 
     const teams = await Team.findAll({ where: { department_id: departmentId } });
     const teamIds = teams.map((t) => t.id);
@@ -363,11 +419,14 @@ export class DepartmentService {
       action: 'REMOVE_TEAM_LEAD',
       entityType: 'Department',
       entityId: departmentId,
+      module: 'Departments',
+      affectedRecord: `${dept.name}`,
+      branchId: dept.branch_id ?? null,
       oldValues: { employeeId },
     });
 
-    emitHrmsSync('department', 'UPDATED', { departmentId });
-    return this.getDepartmentById(departmentId);
+    emitHrmsSync('department', 'UPDATED', { departmentId, branchId: dept.branch_id });
+    return this.getDepartmentById(departmentId, dept.branch_id);
   }
 
   /**
@@ -381,9 +440,10 @@ export class DepartmentService {
   }
 
   // ---- Designations CRUD ----
-  public async listDesignations(departmentId?: number) {
+  public async listDesignations(departmentId?: number, branchId?: number | null) {
     const where: Record<string, unknown> = { status: 'Active' };
     if (departmentId) where.department_id = departmentId;
+    if (branchId) where.branch_id = branchId;
     return Designation.findAll({
       where,
       include: [{ model: Department, as: 'department', attributes: ['id', 'name', 'code'] }],
@@ -393,14 +453,25 @@ export class DepartmentService {
 
   public async createDesignation(
     adminUserId: number,
-    dto: { title: string; department_id?: number | null; level?: string; description?: string }
+    dto: { title: string; department_id?: number | null; level?: string; description?: string; branch_id?: number | null },
+    branchIdScope?: number | null
   ) {
     if (!dto.title?.trim()) throw new AppError('Designation title is required.', 400);
+    let resolvedBranchId = branchIdScope ?? dto.branch_id ?? null;
+    if (dto.department_id) {
+      const parentDept = await Department.findByPk(dto.department_id);
+      if (!parentDept) throw new AppError('Selected department not found.', 404);
+      if (branchIdScope && Number(parentDept.branch_id) !== Number(branchIdScope)) {
+        throw new AppError('Forbidden: Cannot add designations to a department in another branch.', 403);
+      }
+      if (!resolvedBranchId) resolvedBranchId = parentDept.branch_id ?? null;
+    }
 
     const existing = await Designation.findOne({
       where: {
         title: dto.title.trim(),
         department_id: dto.department_id ?? null,
+        branch_id: resolvedBranchId,
         status: 'Active',
       },
     });
@@ -409,6 +480,8 @@ export class DepartmentService {
     }
 
     const designation = await Designation.create({
+      branch_id: resolvedBranchId,
+      created_by_user_id: adminUserId,
       title: dto.title.trim(),
       department_id: dto.department_id ?? null,
       level: dto.level || null,
@@ -421,12 +494,16 @@ export class DepartmentService {
       action: 'CREATE_DESIGNATION',
       entityType: 'Designation',
       entityId: designation.id,
+      module: 'Designations',
+      affectedRecord: designation.title,
+      branchId: resolvedBranchId,
       newValues: { title: designation.title, department_id: designation.department_id },
     });
 
     emitHrmsSync('department', 'DESIGNATION_CREATED', {
       designationId: designation.id,
       departmentId: designation.department_id,
+      branchId: resolvedBranchId,
     });
     return designation;
   }
@@ -434,10 +511,14 @@ export class DepartmentService {
   public async updateDesignation(
     id: number,
     adminUserId: number,
-    dto: Partial<{ title: string; department_id: number | null; level: string; description: string; status: 'Active' | 'Inactive' }>
+    dto: Partial<{ title: string; department_id: number | null; level: string; description: string; status: 'Active' | 'Inactive' }>,
+    branchIdScope?: number | null
   ) {
     const designation = await Designation.findByPk(id);
     if (!designation) throw new AppError('Designation not found.', 404);
+    if (branchIdScope && Number(designation.branch_id) !== Number(branchIdScope)) {
+      throw new AppError('Forbidden: Cannot modify designations from another branch.', 403);
+    }
 
     const oldTitle = designation.title;
     if (dto.title !== undefined) designation.title = dto.title.trim();
@@ -452,6 +533,9 @@ export class DepartmentService {
       action: 'UPDATE_DESIGNATION',
       entityType: 'Designation',
       entityId: designation.id,
+      module: 'Designations',
+      affectedRecord: designation.title,
+      branchId: designation.branch_id ?? null,
       oldValues: { title: oldTitle },
       newValues: { title: designation.title },
     });
@@ -459,17 +543,27 @@ export class DepartmentService {
     emitHrmsSync('department', 'DESIGNATION_UPDATED', {
       designationId: designation.id,
       departmentId: designation.department_id,
+      branchId: designation.branch_id,
     });
-    emitHrmsSync('employee', 'DESIGNATION_UPDATED', { designationId: designation.id });
+    emitHrmsSync('employee', 'DESIGNATION_UPDATED', { designationId: designation.id, branchId: designation.branch_id });
     return designation;
   }
 
-  public async deleteDesignation(id: number, adminUserId: number, reassignToId?: number) {
+  public async deleteDesignation(
+    id: number,
+    adminUserId: number,
+    reassignToId?: number,
+    branchIdScope?: number | null
+  ) {
     const designation = await Designation.findByPk(id);
     if (!designation) throw new AppError('Designation not found.', 404);
+    if (branchIdScope && Number(designation.branch_id) !== Number(branchIdScope)) {
+      throw new AppError('Forbidden: Cannot delete designations from another branch.', 403);
+    }
 
     const title = designation.title;
     const deptId = designation.department_id;
+    const branchId = designation.branch_id ?? null;
     let reassignedCount = 0;
 
     await sequelize.transaction(async (t) => {
@@ -535,6 +629,9 @@ export class DepartmentService {
       action: 'DELETE_DESIGNATION',
       entityType: 'Designation',
       entityId: id,
+      module: 'Designations',
+      affectedRecord: title,
+      branchId,
       oldValues: { title, department_id: deptId, reassignedCount },
     });
 
@@ -544,17 +641,21 @@ export class DepartmentService {
       `Designation "${title}" was permanently deleted.${
         reassignedCount > 0 ? ` Reassigned ${reassignedCount} employee(s).` : ''
       }`,
-      '/employees'
+      '/employees',
+      branchId
     );
 
-    emitHrmsSync('department', 'DESIGNATION_DELETED', { designationId: id, departmentId: deptId });
-    emitHrmsSync('employee', 'DESIGNATION_DELETED', { designationId: id, departmentId: deptId });
+    emitHrmsSync('department', 'DESIGNATION_DELETED', { designationId: id, departmentId: deptId, branchId });
+    emitHrmsSync('employee', 'DESIGNATION_DELETED', { designationId: id, departmentId: deptId, branchId });
     return { deleted: true, designationId: id, reassignedCount };
   }
 
-  public async getDepartmentActivities(limit = 25) {
+  public async getDepartmentActivities(limit = 25, branchId?: number | null) {
     return AuditLog.findAll({
-      where: { entity_type: { [Op.in]: ['Department', 'Designation'] } },
+      where: {
+        entity_type: { [Op.in]: ['Department', 'Designation'] },
+        ...(branchId ? { branch_id: branchId } : {}),
+      },
       order: [['createdAt', 'DESC']],
       limit,
     });

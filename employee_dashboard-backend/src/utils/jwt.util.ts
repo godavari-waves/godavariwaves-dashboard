@@ -4,6 +4,7 @@ import jwtConfig from '../config/jwt.config';
 export interface JwtUserPayload {
   userId: number;
   employeeId?: number | null;
+  branchId?: number | null;
   email: string;
   role: string;
   dashboardAccess: string;

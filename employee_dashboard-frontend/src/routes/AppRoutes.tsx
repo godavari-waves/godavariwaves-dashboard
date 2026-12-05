@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import ProtectedRoute from './ProtectedRoute';
+import SuperAdminRoute from './SuperAdminRoute';
 import { EmployeeRoute } from './EmployeeRoute';
 import { EmployeeLayout } from '../layouts/EmployeeLayout/EmployeeLayout';
 
@@ -21,9 +22,19 @@ const RolePermissionsPage = lazy(() => import('../modules/RolePermissions/pages/
 const AdminAttendancePage = lazy(() => import('../modules/Attendance/pages/AdminAttendancePage'));
 const AdminLeaveManagementPage = lazy(() => import('../modules/LeaveManagement/pages/AdminLeaveManagementPage'));
 
+// Lazy-loaded Super Admin Pages
+const SuperAdminDashboardPage = lazy(() => import('../modules/SuperAdmin/pages/SuperAdminDashboardPage'));
+const SuperAdminBranchesPage = lazy(() => import('../modules/SuperAdmin/pages/SuperAdminBranchesPage'));
+const SuperAdminAdminsPage = lazy(() => import('../modules/SuperAdmin/pages/SuperAdminAdminsPage'));
+const SuperAdminEmployeesPage = lazy(() => import('../modules/SuperAdmin/pages/SuperAdminEmployeesPage'));
+const SuperAdminAttendanceLeavesPage = lazy(() => import('../modules/SuperAdmin/pages/SuperAdminAttendanceLeavesPage'));
+const SuperAdminAuditLogsPage = lazy(() => import('../modules/SuperAdmin/pages/SuperAdminAuditLogsPage'));
+const SuperAdminSettingsPage = lazy(() => import('../modules/SuperAdmin/pages/SuperAdminSettingsPage'));
+
 // Lazy-loaded Auth Pages
 const LoginPage = lazy(() => import('../modules/Authentication/pages/LoginPage'));
 const EmployeeLoginPage = lazy(() => import('../modules/Authentication/pages/EmployeeLoginPage'));
+const ForcedPasswordChangePage = lazy(() => import('../modules/Authentication/pages/ForcedPasswordChangePage'));
 
 // Lazy-loaded Employee Pages
 const EmployeeDashboardPage = lazy(() =>
@@ -71,6 +82,7 @@ export function AppRoutes() {
           <Route element={<EmployeeLoginPage />} path="/employee/login" />
           <Route element={<LoginPage />} path="/admin/login" />
           <Route element={<LoginPage />} path="/login" />
+          <Route element={<ForcedPasswordChangePage />} path="/change-password-required" />
           <Route element={<ForbiddenPage />} path="/forbidden" />
 
           {/* Role-Protected Employee Dashboard Routes */}
@@ -92,6 +104,17 @@ export function AppRoutes() {
               <Route element={<Navigate replace to="/employee/dashboard" />} path="history" />
               <Route element={<EmployeeProfilePage />} path="profile" />
             </Route>
+          </Route>
+
+          {/* Role-Protected Super Admin Governance Routes */}
+          <Route element={<SuperAdminRoute />}>
+            <Route element={<SuperAdminDashboardPage />} path="/super-admin" />
+            <Route element={<SuperAdminBranchesPage />} path="/super-admin/branches" />
+            <Route element={<SuperAdminAdminsPage />} path="/super-admin/admins" />
+            <Route element={<SuperAdminEmployeesPage />} path="/super-admin/employees" />
+            <Route element={<SuperAdminAttendanceLeavesPage />} path="/super-admin/attendance" />
+            <Route element={<SuperAdminAuditLogsPage />} path="/super-admin/audit-logs" />
+            <Route element={<SuperAdminSettingsPage />} path="/super-admin/settings" />
           </Route>
 
           {/* Role-Protected Admin Dashboard Routes */}

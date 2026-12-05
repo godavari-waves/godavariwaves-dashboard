@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef, type ChangeEvent } from 'react';
-import { ArrowLeft, Building2, Camera, Save, ShieldCheck, KeyRound, Eye, EyeOff, Mail } from 'lucide-react';
+import { ArrowLeft, Building2, Camera, Clock3, Lock, MapPin, Save, ShieldCheck, KeyRound, Eye, EyeOff, Mail } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import AdminLayout from '../../../layouts/AdminLayout/AdminLayout';
 import { apiClient, extractApiError } from '../../../api/apiClient';
@@ -16,11 +16,11 @@ import {
 const MAX_PHOTO_SIZE = 2 * 1024 * 1024;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-function getNewPasswordErrors(password: string, currentPassword: string): string[] {
+function getNewPasswordErrors(password: string, currentPassword: string, minimumLength: number): string[] {
   if (!password) return ['New password is required.'];
 
   const errors: string[] = [];
-  if (password.length < 8) errors.push('Password must be at least 8 characters.');
+  if (password.length < minimumLength) errors.push(`Password must be at least ${minimumLength} characters.`);
   if (!/[A-Z]/.test(password)) errors.push('Include one uppercase letter.');
   if (!/[a-z]/.test(password)) errors.push('Include one lowercase letter.');
   if (!/[0-9]/.test(password)) errors.push('Include one number.');
@@ -67,7 +67,7 @@ function AdminProfileSettingsPage() {
     confirm: false,
   });
 
-  const newPasswordErrors = getNewPasswordErrors(newPassword, currentPassword);
+  const newPasswordErrors = getNewPasswordErrors(newPassword, currentPassword, user?.role === 'Admin' ? 6 : 8);
   const currentPasswordError =
     touchedPasswordFields.current && !currentPassword ? 'Current password is required.' : '';
   const confirmPasswordError =
@@ -392,11 +392,77 @@ function AdminProfileSettingsPage() {
                     <Building2 aria-hidden="true" className="h-4 w-4" />
                   </span>
                   <div>
-                    <p className="text-xs text-slate-500">Company</p>
-                    <p className="mt-0.5 text-sm font-semibold text-slate-900">Godavari Waves</p>
+                    <p className="text-xs text-slate-500">Assigned Branch</p>
+                    <p className="mt-0.5 text-sm font-semibold text-slate-900">
+                      {user?.branch?.name || 'Godavari Waves'} {user?.branch?.branchCode ? `(${user.branch.branchCode})` : ''}
+                    </p>
                   </div>
                 </div>
               </div>
+
+              {/* View-Only Branch Office Timings (Managed Exclusively by Super Admin) */}
+              {user?.branch && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Clock3 className="h-4 w-4 text-blue-600" />
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                        Branch Office Timings & Attendance Policy
+                      </h4>
+                    </div>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-slate-200/80 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                      <Lock className="h-3 w-3" /> View Only (Managed by Super Admin)
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs xl:grid-cols-4">
+                    <div className="min-w-0">
+                      <span className="text-slate-400">Office Location</span>
+                      <p className="mt-0.5 flex items-start gap-1 font-semibold text-slate-800">
+                        <MapPin aria-hidden="true" className="mt-0.5 h-3 w-3 shrink-0 text-slate-400" />
+                        <span className="min-w-0 [overflow-wrap:anywhere]">{user.branch.officeLocation}</span>
+                      </p>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-slate-400">Time Zone</span>
+                      <p className="mt-0.5 font-semibold text-slate-800 [overflow-wrap:anywhere]">{user.branch.timezone}</p>
+                    </div>
+                    <div>
+                      <span className="text-slate-400">Office Hours</span>
+                      <p className="font-semibold text-slate-800 mt-0.5">
+                        {user.branch.timings?.office_start_time || '09:30'} – {user.branch.timings?.office_end_time || '18:30'}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-slate-400">Grace / Late Mark</span>
+                      <p className="font-semibold text-slate-800 mt-0.5">
+                        {user.branch.timings?.grace_period_minutes ?? 15} mins ({user.branch.timings?.late_mark_time || '09:45'})
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-slate-400">Morning Window</span>
+                      <p className="font-semibold text-slate-800 mt-0.5">
+                        In: {user.branch.timings?.morning_clock_in_start || '09:00'}–{user.branch.timings?.morning_clock_in_end || '09:30'}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-slate-400">Afternoon Window</span>
+                      <p className="font-semibold text-slate-800 mt-0.5">
+                        In: {user.branch.timings?.afternoon_clock_in_start || '14:00'}–{user.branch.timings?.afternoon_clock_in_end || '14:15'}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-slate-400">Half-Day Rule</span>
+                      <p className="font-semibold text-slate-800 mt-0.5">
+                        &lt; {user.branch.timings?.half_day_hours ?? 4.5} hrs / {user.branch.timings?.half_day_time || '14:00'}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-slate-400">Auto-Absent Time</span>
+                      <p className="font-semibold text-slate-800 mt-0.5">{user.branch.timings?.absent_time || '11:00'}</p>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {validationMessage && (
                 <p className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700" role="alert">

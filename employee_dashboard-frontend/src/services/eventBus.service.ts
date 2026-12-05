@@ -8,6 +8,9 @@ export interface HrmsSyncPayload {
     | 'notification'
     | 'history'
     | 'audit'
+    | 'branch'
+    | 'settings'
+    | 'super_admin'
     | 'all';
   action: string;
   meta?: Record<string, unknown>;
@@ -44,6 +47,9 @@ class EventBusService {
       }
       if (event === 'notification:new' || event === 'hrms:sync') {
         window.dispatchEvent(new Event('gw:notifications-updated'));
+      }
+      if (event === 'superadmin:activity') {
+        window.dispatchEvent(new CustomEvent('gw:superadmin-activity', { detail: payload }));
       }
     }
   }

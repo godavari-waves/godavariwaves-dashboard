@@ -24,6 +24,7 @@ import {
 } from '../helpers/attendanceCalculator.helper';
 import notificationService from './notification.service';
 import auditLogService from './auditLog.service';
+import attendanceService from './attendance.service';
 import { OFFICE_POLICY } from '../constants/officePolicy.constants';
 import emitHrmsSync from '../utils/syncEmitter.util';
 
@@ -108,7 +109,8 @@ export class AttendanceCorrectionService {
       'AttendanceCorrection',
       'New Attendance Correction Request',
       `${emp?.full_name || 'An employee'} requested an attendance correction for ${dto.attendance_date}.`,
-      '/admin/attendance-corrections'
+      '/admin/attendance-corrections',
+      emp?.branch_id ?? null
     );
 
     await auditLogService.log({
@@ -116,6 +118,9 @@ export class AttendanceCorrectionService {
       action: 'SUBMIT_ATTENDANCE_CORRECTION',
       entityType: 'AttendanceCorrection',
       entityId: correction.id,
+      module: 'Attendance Correction',
+      affectedRecord: `${emp?.full_name || 'Employee'} (${dto.attendance_date})`,
+      branchId: emp?.branch_id ?? null,
       newValues: {
         ...dto,
         requested_login_time: requestedLogin12,
@@ -123,6 +128,11 @@ export class AttendanceCorrectionService {
       },
     });
 
+    emitHrmsSync('attendance', 'CORRECTION_SUBMITTED', {
+      employeeId,
+      branchId: emp?.branch_id ?? null,
+      date: dto.attendance_date,
+    });
     return this.serializeCorrectionRecord(correction);
   }
 
@@ -136,7 +146,7 @@ export class AttendanceCorrectionService {
     return rows.map((row) => this.serializeCorrectionRecord(row));
   }
 
-  public async adminListCorrections(status?: string) {
+  public async adminListCorrections(status?: string, branchId?: number | null) {
     const where: Record<string, unknown> = {};
     if (status && status !== 'All') where.status = status;
     const rows = await AttendanceCorrection.findAll({
@@ -145,7 +155,8 @@ export class AttendanceCorrectionService {
         {
           model: Employee,
           as: 'employee',
-          attributes: ['id', 'employee_code', 'full_name', 'department_id'],
+          where: branchId ? { branch_id: branchId } : undefined,
+          attributes: ['id', 'employee_code', 'full_name', 'department_id', 'branch_id'],
           include: [{ model: Department, as: 'department', attributes: ['id', 'name'] }],
         },
       ],
@@ -158,10 +169,15 @@ export class AttendanceCorrectionService {
     correctionId: number,
     adminUserId: number,
     action: 'Approved' | 'Rejected',
-    rejectionReason?: string
+    rejectionReason?: string,
+    branchIdScope?: number | null
   ) {
     const correction = await AttendanceCorrection.findByPk(correctionId);
     if (!correction) throw new AppError('Attendance correction request not found.', 404);
+    const targetEmp = await Employee.findByPk(correction.employee_id, { attributes: ['id', 'full_name', 'branch_id'] });
+    if (branchIdScope && targetEmp && Number(targetEmp.branch_id) !== Number(branchIdScope)) {
+      throw new AppError('Forbidden: Cannot review attendance correction from another branch.', 403);
+    }
     if (correction.status !== 'Pending') {
       throw new AppError(`This request has already been ${correction.status.toLowerCase()}.`, 400);
     }
@@ -170,6 +186,7 @@ export class AttendanceCorrectionService {
     }
 
     const adminName = await this.resolveAdminName(adminUserId);
+    const policy = await attendanceService.getOfficePolicySettings(targetEmp?.branch_id ?? null);
     let approvalMeta: Record<string, unknown> = {};
 
     await sequelize.transaction(async (t) => {
@@ -193,15 +210,15 @@ export class AttendanceCorrectionService {
           throw new AppError('Requested logout time must be after requested login time.', 400);
         }
 
-        const lateMinutes = calculateLateMinutes(loginDt, OFFICE_POLICY.START_TIME);
+        const lateMinutes = calculateLateMinutes(loginDt, policy.startTime);
         const lateDuration = formatLateDuration(lateMinutes);
         const { workingMinutes, workingHours } = calculateWorkingDuration(loginDt, logoutDt);
         const status = determineAttendanceStatus(
           lateMinutes,
           workingHours,
-          OFFICE_POLICY.HALF_DAY_HOURS,
-          OFFICE_POLICY.GRACE_PERIOD_MINUTES,
-          OFFICE_POLICY.FULL_DAY_HOURS,
+          policy.halfDayHours,
+          policy.gracePeriodMinutes,
+          policy.fullDayHours,
           workingMinutes
         );
 
@@ -330,12 +347,13 @@ export class AttendanceCorrectionService {
       '/employee/attendance-correction'
     );
 
-    const empCorr = await Employee.findByPk(correction.employee_id, { attributes: ['full_name'] });
+    const empCorr = await Employee.findByPk(correction.employee_id, { attributes: ['full_name', 'branch_id'] });
     await notificationService.notifyAdmins(
       'AttendanceCorrection',
       action === 'Approved' ? 'Attendance Corrected' : 'Attendance Correction Rejected',
       `${empCorr?.full_name || 'Employee'}'s attendance correction for ${correction.attendance_date} was ${action.toLowerCase()} by ${adminName}.`,
-      '/attendance'
+      '/attendance',
+      empCorr?.branch_id ?? null
     );
 
     await auditLogService.log({
@@ -343,11 +361,15 @@ export class AttendanceCorrectionService {
       action: `ATTENDANCE_CORRECTION_${action.toUpperCase()}`,
       entityType: 'AttendanceCorrection',
       entityId: correction.id,
+      module: 'Attendance Correction',
+      affectedRecord: `${empCorr?.full_name || 'Employee'} (${correction.attendance_date})`,
+      branchId: empCorr?.branch_id ?? null,
       newValues: { status: action, rejectionReason, adminName, ...approvalMeta },
     });
 
     emitHrmsSync('attendance', `CORRECTION_${action.toUpperCase()}`, {
       employeeId: correction.employee_id,
+      branchId: empCorr?.branch_id ?? null,
       date: correction.attendance_date,
     });
     return this.serializeCorrectionRecord(correction);

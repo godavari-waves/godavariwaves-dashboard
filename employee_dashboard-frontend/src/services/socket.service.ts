@@ -36,6 +36,10 @@ class SocketService {
     this.socket.on('notification:new', (payload) => {
       eventBus.emit('notification:new', payload);
     });
+
+    this.socket.on('superadmin:activity', (payload) => {
+      eventBus.emit('superadmin:activity', payload);
+    });
   }
 
   public disconnect(): void {

@@ -7,6 +7,7 @@ interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
   isAuthenticated: boolean;
+  isSuperAdmin: boolean;
   isAdmin: boolean;
   isEmployee: boolean;
   login: (email: string, password: string, remember?: boolean, portal?: 'admin' | 'employee') => Promise<AuthUser>;
@@ -108,6 +109,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
+  const isSuperAdmin = Boolean(user && user.role === 'Super Admin');
+
   const isAdmin = Boolean(
     user &&
       (user.role === 'Admin' || user.role === 'HR') &&
@@ -125,13 +128,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       user,
       loading,
       isAuthenticated: Boolean(user),
+      isSuperAdmin,
       isAdmin,
       isEmployee,
       login,
       logout,
       refreshUser,
     }),
-    [user, loading, isAdmin, isEmployee, login, logout, refreshUser]
+    [user, loading, isSuperAdmin, isAdmin, isEmployee, login, logout, refreshUser]
   );
 
   return (

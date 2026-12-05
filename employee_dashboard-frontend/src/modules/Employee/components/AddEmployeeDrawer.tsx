@@ -36,6 +36,7 @@ import {
 } from '../utils/employeeValidation';
 import { compressImage } from '../../../utils/imageCompressor';
 import DashboardAccessToggle from './DashboardAccessToggle';
+import { useAuth } from '../../../context/AuthContext';
 
 const MAX_PROFILE_PICTURE_SIZE = 2 * 1024 * 1024;
 
@@ -56,6 +57,9 @@ export const AddEmployeeDrawer: React.FC<AddEmployeeDrawerProps> = ({
   onSave,
   existingEmployees,
 }) => {
+  const { user } = useAuth();
+  const loggedInAdminName = user?.employee?.fullName || user?.email || 'Logged-in Admin';
+  const branchInfo = user?.branch;
   // Form State
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
@@ -118,10 +122,12 @@ export const AddEmployeeDrawer: React.FC<AddEmployeeDrawerProps> = ({
       if (profilePictureInputRef.current) {
         profilePictureInputRef.current.value = '';
       }
-      setDepartment('Software Development');
-      const initialRoles = designationsByDept['Software Development'] || [];
+      const initialDepts = Object.keys(designationsByDept);
+      const defaultDept = (initialDepts.includes('Software Development') ? 'Software Development' : initialDepts[0] || 'Software Development') as DepartmentType;
+      setDepartment(defaultDept);
+      const initialRoles = designationsByDept[defaultDept] || [];
       setDesignation(initialRoles[0] || '');
-      setReportingManagerId('');
+      setReportingManagerId('Admin');
       setEmploymentType('Full-time');
       setJoiningDate(new Date().toISOString().split('T')[0]);
       setCompanyEmail('');
@@ -271,8 +277,8 @@ export const AddEmployeeDrawer: React.FC<AddEmployeeDrawerProps> = ({
         photoUrl: photoUrl || undefined,
         department,
         designation,
-        reportingManagerId: reportingManagerId === 'Admin' ? 'Admin' : undefined,
-        reportingManagerName: reportingManagerId === 'Admin' ? 'Admin' : undefined,
+        reportingManagerId: 'Admin',
+        reportingManagerName: loggedInAdminName,
         employmentType,
         joiningDate,
         companyEmail: companyEmail.trim().toLowerCase(),
@@ -575,7 +581,7 @@ export const AddEmployeeDrawer: React.FC<AddEmployeeDrawerProps> = ({
                   onChange={(e) => handleDepartmentChange(e.target.value as DepartmentType)}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 >
-                  {DEPARTMENTS.map((dept) => (
+                  {Array.from(new Set([...Object.keys(designationsByDept), ...DEPARTMENTS])).map((dept) => (
                     <option key={dept} value={dept}>
                       {dept}
                     </option>
@@ -601,15 +607,31 @@ export const AddEmployeeDrawer: React.FC<AddEmployeeDrawerProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Reporting Manager</label>
-                <select
-                  value={reportingManagerId}
-                  onChange={(e) => setReportingManagerId(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                >
-                  <option value="">None</option>
-                  <option value="Admin">Admin</option>
-                </select>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Reporting Manager (Auto-assigned)
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  value={`${loggedInAdminName} (You)`}
+                  className="w-full px-3 py-2 border border-slate-200 bg-slate-50 rounded-lg text-sm font-medium text-slate-700 cursor-not-allowed"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Inherited Branch & Timings
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  value={
+                    branchInfo
+                      ? `${branchInfo.name} (${branchInfo.timings?.office_start_time || '09:30'}–${branchInfo.timings?.office_end_time || '18:30'})`
+                      : 'Branch & Timings Inherited'
+                  }
+                  className="w-full px-3 py-2 border border-slate-200 bg-blue-50/50 rounded-lg text-xs font-semibold text-blue-800 cursor-not-allowed"
+                />
               </div>
 
               <div>

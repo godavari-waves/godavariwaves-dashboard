@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import workUpdateService from '../../services/workUpdate.service';
 import { sendSuccess } from '../../utils/apiResponse.util';
+import { getBranchScope } from '../../middlewares/role.middleware';
 
 export class WorkUpdateController {
   public async submit(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -60,11 +61,13 @@ export class WorkUpdateController {
 
   public async adminList(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      const scope = getBranchScope(req.user, req.query.branchId as string | undefined);
       const data = await workUpdateService.adminListWorkUpdates({
         status: req.query.status as string | undefined,
         departmentId: req.query.departmentId ? Number(req.query.departmentId) : undefined,
         employeeId: req.query.employeeId ? Number(req.query.employeeId) : undefined,
         workDate: req.query.workDate as string | undefined,
+        branchId: scope.branchId,
       });
       sendSuccess(res, data, 'All work updates retrieved');
     } catch (error) {
@@ -74,11 +77,13 @@ export class WorkUpdateController {
 
   public async review(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      const scope = getBranchScope(req.user);
       const result = await workUpdateService.reviewWorkUpdate(
         Number(req.params.id),
         req.user!.userId,
         req.body.status,
-        req.body.feedback || req.body.admin_feedback
+        req.body.feedback || req.body.admin_feedback,
+        scope.branchId
       );
       sendSuccess(res, result, `Work update marked as ${req.body.status}`);
     } catch (error) {

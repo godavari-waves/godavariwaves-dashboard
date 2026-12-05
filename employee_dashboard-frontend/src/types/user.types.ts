@@ -1,3 +1,40 @@
+export interface BranchTimingInfo {
+  id: number;
+  branch_id: number;
+  office_start_time: string;
+  office_end_time: string;
+  morning_clock_in_start: string;
+  morning_clock_in_end: string;
+  morning_clock_out_start: string;
+  morning_clock_out_end: string;
+  afternoon_clock_in_start: string;
+  afternoon_clock_in_end: string;
+  afternoon_clock_out_start: string;
+  afternoon_clock_out_end: string;
+  grace_period_minutes: number;
+  late_mark_time: string;
+  half_day_hours: number;
+  full_day_hours: number;
+  half_day_time: string;
+  absent_time: string;
+  weekend_days: string;
+  holiday_rules?: string | null;
+  attendance_rules?: string | null;
+}
+
+export interface BranchSummaryInfo {
+  id: number;
+  branchCode: string;
+  name: string;
+  officeLocation: string;
+  city: string;
+  state: string;
+  country: string;
+  timezone: string;
+  status: 'Active' | 'Inactive';
+  timings?: BranchTimingInfo | null;
+}
+
 export interface EmployeeSummary {
   id: number;
   employeeCode: string;
@@ -13,6 +50,10 @@ export interface EmployeeSummary {
   designationTitle?: string | null;
   reportingManagerId?: number | null;
   reportingManagerName?: string | null;
+  branchId?: number | null;
+  adminId?: number | null;
+  officeLocation?: string | null;
+  timezone?: string | null;
   joiningDate: string;
   employmentType: string;
   employmentStatus: string;
@@ -23,14 +64,23 @@ export interface AuthUser {
   email: string;
   role: string;
   roleId: number;
+  isSuperAdmin?: boolean;
+  branchId?: number | null;
+  branch?: BranchSummaryInfo | null;
   dashboardAccess: 'admin' | 'employee' | 'both';
   isActive: boolean;
+  mustChangePassword?: boolean;
   lastLoginAt?: string | null;
   permissions: string[];
   employee: EmployeeSummary | null;
 }
 
 export interface AttendanceRecord {
+  afternoon_clock_in?: string | null;
+  afternoon_clock_out?: string | null;
+  four_punch_day?: boolean;
+  morning_session_minutes?: number | null;
+  afternoon_session_minutes?: number | null;
   id: number;
   employee_id: number;
   date: string;

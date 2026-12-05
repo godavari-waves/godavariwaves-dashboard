@@ -134,7 +134,8 @@ export class ProfileService {
       'Profile',
       'New Profile Update Request',
       `${emp.full_name} requested to update ${REQUESTABLE_PROFILE_FIELDS[field]}.`,
-      '/admin/profile-requests'
+      '/admin/profile-requests',
+      emp.branch_id ?? null
     );
 
     await auditLogService.log({
@@ -142,14 +143,21 @@ export class ProfileService {
       action: 'SUBMIT_PROFILE_UPDATE_REQUEST',
       entityType: 'ProfileUpdateRequest',
       entityId: reqRecord.id,
+      module: 'Profile Requests',
+      affectedRecord: `${emp.full_name} (${field})`,
+      branchId: emp.branch_id ?? null,
       newValues: { field, requestedValue: dto.requested_value },
     });
 
-    emitHrmsSync('employee', 'PROFILE_REQUEST_SUBMITTED', { employeeId, requestId: reqRecord.id });
+    emitHrmsSync('employee', 'PROFILE_REQUEST_SUBMITTED', {
+      employeeId,
+      branchId: emp.branch_id ?? null,
+      requestId: reqRecord.id,
+    });
     return reqRecord;
   }
 
-  public async adminListUpdateRequests(status?: string) {
+  public async adminListUpdateRequests(status?: string, branchId?: number | null) {
     const where: Record<string, unknown> = {};
     if (status && status !== 'All') where.status = status;
 
@@ -159,7 +167,8 @@ export class ProfileService {
         {
           model: Employee,
           as: 'employee',
-          attributes: ['id', 'employee_code', 'full_name', 'company_email', 'profile_picture'],
+          where: branchId ? { branch_id: branchId, is_deleted: false } : undefined,
+          attributes: ['id', 'employee_code', 'full_name', 'company_email', 'branch_id', 'profile_picture'],
           include: [{ model: Department, as: 'department', attributes: ['id', 'name'] }],
         },
       ],
@@ -171,10 +180,15 @@ export class ProfileService {
     requestId: number,
     adminUserId: number,
     action: 'Approved' | 'Rejected',
-    rejectionReason?: string
+    rejectionReason?: string,
+    branchIdScope?: number | null
   ) {
     const reqRecord = await ProfileUpdateRequest.findByPk(requestId);
     if (!reqRecord) throw new AppError('Profile update request not found.', 404);
+    const empScopeCheck = await Employee.findByPk(reqRecord.employee_id, { attributes: ['id', 'full_name', 'branch_id'] });
+    if (branchIdScope && empScopeCheck && Number(empScopeCheck.branch_id) !== Number(branchIdScope)) {
+      throw new AppError('Forbidden: Cannot review profile request from another branch.', 403);
+    }
     if (reqRecord.status !== 'Pending') {
       throw new AppError(`Request has already been ${reqRecord.status.toLowerCase()}.`, 400);
     }
@@ -233,11 +247,15 @@ export class ProfileService {
       action: `PROFILE_REQUEST_${action.toUpperCase()}`,
       entityType: 'ProfileUpdateRequest',
       entityId: reqRecord.id,
+      module: 'Profile Requests',
+      affectedRecord: `${empScopeCheck?.full_name || 'Employee'} (${reqRecord.field_name})`,
+      branchId: empScopeCheck?.branch_id ?? null,
       newValues: { status: action, rejectionReason },
     });
 
     emitHrmsSync('employee', `PROFILE_${action.toUpperCase()}`, {
       employeeId: reqRecord.employee_id,
+      branchId: empScopeCheck?.branch_id ?? null,
       requestId: reqRecord.id,
     });
     return reqRecord;

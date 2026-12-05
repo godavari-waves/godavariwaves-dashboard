@@ -9,6 +9,7 @@ const router = Router();
 router.use(authenticate);
 
 // Employee self-service attendance endpoints
+router.post('/punch', requireEmployee, requirePermission(PERMISSIONS.CLOCK_ATTENDANCE), attendanceController.punch);
 router.post('/clock-in', requireEmployee, requirePermission(PERMISSIONS.CLOCK_ATTENDANCE), attendanceController.clockIn);
 router.post('/clock-out', requireEmployee, requirePermission(PERMISSIONS.CLOCK_ATTENDANCE), attendanceController.clockOut);
 router.get('/today', requireEmployee, attendanceController.getToday);

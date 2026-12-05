@@ -446,7 +446,7 @@ function AdminHeader({ onMenuClick, onNavigate }: AdminHeaderProps) {
               <span className="block text-xs font-semibold text-slate-800">{adminProfile.fullName}</span>
               <span className="mt-0.5 flex items-center gap-1 text-[10px] text-slate-500">
                 <ShieldCheck aria-hidden="true" className="h-3 w-3 text-emerald-600" />
-                Administrator
+                Administrator{user?.branch?.name ? ` · ${user.branch.name}` : ''}
               </span>
             </span>
           </button>

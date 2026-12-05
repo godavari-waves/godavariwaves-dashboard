@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import calendarService from '../../services/calendar.service';
 import { sendSuccess } from '../../utils/apiResponse.util';
 import { ADMIN_ROLES } from '../../constants/roles.constants';
+import { getBranchScope } from '../../middlewares/role.middleware';
 
 export class CalendarController {
   public async getEvents(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -20,6 +21,7 @@ export class CalendarController {
         endDate,
         employeeId: req.user!.employeeId,
         departmentId: req.user!.departmentId,
+        branchId: req.user!.isSuperAdmin ? (req.query.branchId ? Number(req.query.branchId) : null) : req.user!.branchId,
         isAdmin,
       });
       sendSuccess(res, events, 'Calendar events retrieved');
@@ -49,7 +51,10 @@ export class CalendarController {
   public async listHolidays(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const year = req.query.year ? Number(req.query.year) : undefined;
-      const holidays = await calendarService.listHolidays(year);
+      const branchId = req.user?.isSuperAdmin
+        ? (req.query.branchId ? Number(req.query.branchId) : null)
+        : req.user?.branchId;
+      const holidays = await calendarService.listHolidays(year, branchId);
       sendSuccess(res, holidays, 'Holidays retrieved');
     } catch (error) {
       next(error);
@@ -58,7 +63,12 @@ export class CalendarController {
 
   public async createHoliday(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const holiday = await calendarService.createHoliday(req.body);
+      const scope = getBranchScope(req.user, req.body?.branch_id);
+      const holiday = await calendarService.createHoliday(
+        req.body,
+        req.user!.userId,
+        scope.isSuperAdmin ? (req.body?.branch_id ?? null) : scope.branchId
+      );
       sendSuccess(res, holiday, 'Holiday added', 201);
     } catch (error) {
       next(error);
@@ -67,7 +77,12 @@ export class CalendarController {
 
   public async deleteHoliday(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      await calendarService.deleteHoliday(Number(req.params.id));
+      const scope = getBranchScope(req.user);
+      await calendarService.deleteHoliday(
+        Number(req.params.id),
+        req.user!.userId,
+        scope.isSuperAdmin ? null : scope.branchId
+      );
       sendSuccess(res, { deleted: true }, 'Holiday deleted');
     } catch (error) {
       next(error);

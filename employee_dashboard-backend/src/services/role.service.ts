@@ -16,7 +16,7 @@ export class RoleService {
     return `${moduleName.toLowerCase().replace(/[^a-z0-9]+/g, '_')}:${action.toLowerCase()}`;
   }
 
-  public async listRoles() {
+  public async listRoles(includeSuperAdmin = false) {
     const roles = await Role.findAll({
       include: [
         { model: Permission, as: 'permissions' },
@@ -25,36 +25,38 @@ export class RoleService {
       order: [['id', 'ASC']],
     });
 
-    return roles.map((r) => {
-      const perms = (r.get('permissions') as Permission[]) || [];
-      const users = (r.get('users') as User[]) || [];
+    return roles
+      .filter((r) => includeSuperAdmin || r.name !== ROLES.SUPER_ADMIN)
+      .map((r) => {
+        const perms = (r.get('permissions') as Permission[]) || [];
+        const users = (r.get('users') as User[]) || [];
 
-      const matrix: Record<string, Record<string, boolean>> = {};
-      for (const p of perms) {
-        if (p.name.includes(':')) {
-          const [mod, act] = p.name.split(':');
-          if (!matrix[mod]) matrix[mod] = {};
-          matrix[mod][act] = true;
+        const matrix: Record<string, Record<string, boolean>> = {};
+        for (const p of perms) {
+          if (p.name.includes(':')) {
+            const [mod, act] = p.name.split(':');
+            if (!matrix[mod]) matrix[mod] = {};
+            matrix[mod][act] = true;
+          }
         }
-      }
 
-      return {
-        id: r.id,
-        name: r.name,
-        description: r.description,
-        isEditable: r.name !== ROLES.ADMIN,
-        isDeletable: false,
-        assignedUsersCount: users.filter((u) => u.is_active).length,
-        totalPermissions: perms.length,
-        permissionNames: perms.map((p) => p.name),
-        permissionMatrix: matrix,
-        updatedAt: r.updatedAt,
-      };
-    });
+        return {
+          id: r.id,
+          name: r.name,
+          description: r.description,
+          isEditable: r.name !== ROLES.ADMIN && r.name !== ROLES.SUPER_ADMIN,
+          isDeletable: false,
+          assignedUsersCount: users.filter((u) => u.is_active).length,
+          totalPermissions: perms.length,
+          permissionNames: perms.map((p) => p.name),
+          permissionMatrix: matrix,
+          updatedAt: r.updatedAt,
+        };
+      });
   }
 
   public async getRoleById(id: number) {
-    const all = await this.listRoles();
+    const all = await this.listRoles(true);
     const role = all.find((r) => r.id === id);
     if (!role) throw new AppError('Role not found.', 404);
     return role;
@@ -76,8 +78,8 @@ export class RoleService {
       include: [{ model: Permission, as: 'permissions' }],
     });
     if (!role) throw new AppError('Role not found.', 404);
-    if (role.name === ROLES.ADMIN) {
-      throw new AppError('Admin role permissions are immutable and cannot be modified.', 403);
+    if (role.name === ROLES.ADMIN || role.name === ROLES.SUPER_ADMIN) {
+      throw new AppError(`${role.name} role permissions are immutable and cannot be modified.`, 403);
     }
 
     const desiredNames = new Set<string>();
@@ -139,8 +141,8 @@ export class RoleService {
     };
   }
 
-  public async getPermissionAuditLogs(limit = 50) {
-    return auditLogService.listLogs(limit);
+  public async getPermissionAuditLogs(limit = 50, branchId?: number | null) {
+    return auditLogService.listLogs({ limit, ...(branchId ? { branchId } : {}) });
   }
 }
 
