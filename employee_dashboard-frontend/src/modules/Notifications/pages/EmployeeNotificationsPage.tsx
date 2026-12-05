@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Bell, CheckCheck, ExternalLink, Check, CheckCircle2, XCircle } from 'lucide-react';
 import { apiClient, extractApiError } from '../../../api/apiClient';
@@ -22,29 +22,36 @@ export const EmployeeNotificationsPage: React.FC = () => {
   const [filterRead, setFilterRead] = useState<'all' | 'unread'>('all');
   const [category, setCategory] = useState('All');
   const [loading, setLoading] = useState(true);
+  const latestRequest = useRef(0);
 
   const loadNotifications = useCallback(async () => {
+    const request = ++latestRequest.current;
     try {
       const params = new URLSearchParams({ limit: '50' });
       if (filterRead === 'unread') params.set('isRead', 'false');
       if (category !== 'All') params.set('category', category);
       const res = await apiClient.get(`/notifications?${params.toString()}`);
+      if (request !== latestRequest.current) return;
       setItems(res.data.data.notifications || []);
       setUnreadCount(res.data.data.unreadCount || 0);
-      window.dispatchEvent(new Event('gw:notifications-updated'));
     } catch (err) {
-      showToast(extractApiError(err), 'error');
+      if (request === latestRequest.current) showToast(extractApiError(err), 'error');
     } finally {
-      setLoading(false);
+      if (request === latestRequest.current) setLoading(false);
     }
   }, [filterRead, category, showToast]);
 
-  useLiveSync(loadNotifications, { extraEvents: ['gw:notifications-updated'] });
+  useEffect(() => {
+    void loadNotifications();
+    return () => { latestRequest.current += 1; };
+  }, [loadNotifications]);
+
+  useLiveSync(loadNotifications, { extraEvents: ['gw:notifications-updated'], runOnMount: false });
 
   const markRead = async (id: number) => {
     try {
       await apiClient.patch(`/notifications/${id}/read`);
-      await loadNotifications();
+      window.dispatchEvent(new Event('gw:notifications-updated'));
     } catch (err) {
       showToast(extractApiError(err), 'error');
     }
@@ -54,7 +61,7 @@ export const EmployeeNotificationsPage: React.FC = () => {
     try {
       await apiClient.patch('/notifications/read-all');
       showToast('All notifications marked as read.', 'success');
-      await loadNotifications();
+      window.dispatchEvent(new Event('gw:notifications-updated'));
     } catch (err) {
       showToast(extractApiError(err), 'error');
     }

@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import axios from 'axios';
 import { apiClient, clearAuthTokens, clearHrmsDataCache, getStoredToken, saveAuthTokens } from '../api/apiClient';
 import { AuthUser } from '../types/user.types';
+import { useToast } from '../providers/ToastProvider';
 
 interface AuthContextValue {
   user: AuthUser | null;
@@ -18,6 +19,7 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { showToast } = useToast();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const lastSyncRef = useRef<number>(0);
@@ -106,8 +108,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       clearAuthTokens();
       clearHrmsDataCache();
       setUser(null);
+      showToast('Logged out successfully.', 'success');
     }
-  }, []);
+  }, [showToast]);
 
   const isSuperAdmin = Boolean(user && user.role === 'Super Admin');
 

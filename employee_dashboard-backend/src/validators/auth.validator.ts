@@ -109,8 +109,8 @@ export function validateAdminEmail(rawEmail: unknown): string | null {
 
 export const loginSchema = z
   .object({
-    email: z.unknown(),
-    password: z.unknown(),
+    email: z.unknown().optional(),
+    password: z.unknown().optional(),
     portal: z.enum(['admin', 'employee']).optional(),
   })
   .passthrough()

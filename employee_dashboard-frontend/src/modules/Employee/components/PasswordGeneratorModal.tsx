@@ -231,7 +231,7 @@ export const PasswordGeneratorModal: React.FC<PasswordGeneratorModalProps> = ({
           </button>
           <button
             type="button"
-            disabled={!isFormValid || isSubmitting}
+            disabled={isSubmitting}
             onClick={() => handleSave(false)}
             className="px-3.5 py-2 text-sm font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition"
           >
@@ -239,7 +239,7 @@ export const PasswordGeneratorModal: React.FC<PasswordGeneratorModalProps> = ({
           </button>
           <button
             type="button"
-            disabled={!isFormValid || isSubmitting}
+            disabled={isSubmitting}
             onClick={() => handleSave(true)}
             className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg shadow-sm transition"
           >

@@ -110,8 +110,8 @@ function LoginForm({ portal }: LoginFormProps) {
     password: showPasswordState ? rawPasswordError : '',
   };
 
-  const isEmailValid = showEmailState && !rawEmailError;
-  const isPasswordValid = showPasswordState && !rawPasswordError;
+  const isEmailValid = showEmailState && !rawEmailError && !authError;
+  const isPasswordValid = showPasswordState && !rawPasswordError && !authError;
   const isFormValid = !rawEmailError && !rawPasswordError;
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -120,7 +120,9 @@ function LoginForm({ portal }: LoginFormProps) {
     setTouched({ email: true, password: true });
     setAuthError('');
 
-    if (!isFormValid || isLoading) {
+    if (isLoading) return;
+    if (!isFormValid) {
+      event.currentTarget.querySelector<HTMLInputElement>(rawEmailError ? '#company-email' : '#password')?.focus();
       return;
     }
 
@@ -144,7 +146,7 @@ function LoginForm({ portal }: LoginFormProps) {
         navigate('/employee/dashboard', { replace: true });
       }
     } catch (error) {
-      setAuthError(extractApiError(error, 'Invalid email or password. Please try again.'));
+      setAuthError(extractApiError(error, 'Unable to sign in. Please try again.'));
     } finally {
       setIsLoading(false);
     }
@@ -215,7 +217,7 @@ function LoginForm({ portal }: LoginFormProps) {
         <div className="relative">
           <LockKeyhole aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-slate-400" />
           <input
-            autoComplete="new-password"
+            autoComplete="current-password"
             className={`h-12 w-full rounded-xl border bg-white pl-11 pr-12 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:ring-4 sm:h-11 sm:text-[13px] ${
               errors.password
                 ? 'border-rose-500 focus:border-rose-500 focus:ring-rose-100'
@@ -266,7 +268,7 @@ function LoginForm({ portal }: LoginFormProps) {
 
       <button
         className="group flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white shadow-sm transition duration-200 hover:-translate-y-0.5 hover:bg-blue-700 hover:shadow-md focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-600/30 active:translate-y-0 disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50 sm:h-11 sm:text-[13px]"
-        disabled={isLoading || !isFormValid}
+        disabled={isLoading}
         type="submit"
       >
         {isLoading ? (

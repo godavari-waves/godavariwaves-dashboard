@@ -158,10 +158,10 @@ export const EmployeeDashboardPage: React.FC = () => {
     timeZone: data?.officeTimezone || 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).format(nowMs);
   const punches = [
-    { event: 'morning-in', label: 'Morning Clock-In', opens: '09:30', time: data?.todayAttendance?.clock_in },
+    { event: 'morning-in', label: 'Morning Clock-In', opens: '09:30', closes: '23:00', time: data?.todayAttendance?.clock_in },
     { event: 'afternoon-in', label: 'Afternoon Clock-In', opens: '13:30', time: data?.todayAttendance?.afternoon_clock_in },
-    { event: 'afternoon-out', label: 'Afternoon Clock-Out', opens: '14:30', time: data?.todayAttendance?.afternoon_clock_out },
-    { event: 'evening-out', label: 'Evening Clock-Out', opens: '18:30', time: data?.todayAttendance?.clock_out },
+    { event: 'afternoon-out', label: 'Afternoon Clock-Out', opens: '14:30', closes: '15:00', time: data?.todayAttendance?.afternoon_clock_out },
+    { event: 'evening-out', label: 'Evening Clock-Out', opens: '18:30', closes: '19:00', time: data?.todayAttendance?.clock_out },
   ];
   const nextPunch = punches.find((punch) => !punch.time);
   const lastPunch = [...punches].reverse().find((punch) => punch.time);
@@ -569,49 +569,8 @@ export const EmployeeDashboardPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Section 1: Attendance & Workspace Overview (5 metrics — exact Admin 5-col grid) */}
-      <section aria-labelledby="workspace-overview-heading" className="scroll-mt-24" id="workspace-overview">
-        <div className="mb-3.5 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <h3
-              className="text-xs font-semibold uppercase tracking-[0.13em] text-slate-500"
-              id="workspace-overview-heading"
-            >
-              Attendance &amp; Workspace Overview
-            </h3>
-            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
-              5 metrics
-            </span>
-          </div>
-        </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-          {workspaceCards.map(renderStatCard)}
-        </div>
-      </section>
-
-      {/* Section 2: Personal Requests & Activity (4 items — exact Admin 4-col grid) */}
-      <section aria-labelledby="personal-activity-heading" className="scroll-mt-24" id="personal-activity">
-        <div className="mb-3.5 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <h3
-              className="text-xs font-semibold uppercase tracking-[0.13em] text-slate-500"
-              id="personal-activity-heading"
-            >
-              Pending Requests &amp; Activity
-            </h3>
-            <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">
-              3 action items
-            </span>
-          </div>
-        </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          {actionCards.map(renderStatCard)}
-        </div>
-      </section>
-
-      {/* Section 3: Today's Attendance & Leave Balances (Balanced 2-Column Grid) */}
-      <div className="grid gap-4 lg:grid-cols-2">
-        <section className="scroll-mt-24 h-full rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+      <div className="grid gap-x-4 gap-y-6 sm:gap-y-7 lg:grid-cols-2">
+        <section className="min-w-0 scroll-mt-24 sm:order-3 h-full rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
           <div className="flex items-center justify-between">
             <div>
               <p className="text-sm font-semibold text-slate-900">Today&apos;s Attendance</p>
@@ -627,10 +586,13 @@ export const EmployeeDashboardPage: React.FC = () => {
               <div className="mt-5 grid gap-2.5 sm:grid-cols-2">
                 {punches.map((punch) => (
                   <div key={punch.event} className="rounded-xl border border-slate-100 bg-slate-50/70 p-3">
-                    <p className="text-xs text-slate-500">{punch.time ? formatTime(punch.time) : `Opens at ${punch.opens}`}</p>
+                    <p className="text-xs text-slate-500">
+                      {punch.time ? formatTime(punch.time) : punch.closes ? `${punch.opens}–${punch.closes}` : `Opens at ${punch.opens}`}
+                    </p>
                     <button
                       type="button"
-                      disabled={!data || Boolean(lastPunch?.event === 'evening-out') || nextPunch !== punch || punchTime < punch.opens || clockLoading || isSubmittingWorkUpdate}
+                      disabled={!data || lastPunch?.event === 'evening-out' || nextPunch !== punch || punchTime < punch.opens ||
+                        (punch.closes != null && punchTime >= punch.closes) || clockLoading || isSubmittingWorkUpdate}
                       onClick={() => punch.event === 'evening-out' ? void handleClockOutClick() : void handleClockIn(punch.event)}
                       className="mt-2 w-full rounded-lg bg-blue-600 px-2 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-600"
                     >
@@ -680,7 +642,47 @@ export const EmployeeDashboardPage: React.FC = () => {
           </div>
         </section>
 
-        <section className="scroll-mt-24 h-full rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+        {/* Section 1: Attendance & Workspace Overview (5 metrics — exact Admin 5-col grid) */}
+        <section aria-labelledby="workspace-overview-heading" className="scroll-mt-24 sm:order-1 lg:col-span-2" id="workspace-overview">
+          <div className="mb-3.5 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <h3
+                className="text-xs font-semibold uppercase tracking-[0.13em] text-slate-500"
+                id="workspace-overview-heading"
+              >
+                Attendance &amp; Workspace Overview
+              </h3>
+              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                5 metrics
+              </span>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+            {workspaceCards.map(renderStatCard)}
+          </div>
+        </section>
+
+        {/* Section 2: Personal Requests & Activity (4 items — exact Admin 4-col grid) */}
+        <section aria-labelledby="personal-activity-heading" className="scroll-mt-24 sm:order-2 lg:col-span-2" id="personal-activity">
+          <div className="mb-3.5 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <h3
+                className="text-xs font-semibold uppercase tracking-[0.13em] text-slate-500"
+                id="personal-activity-heading"
+              >
+                Pending Requests &amp; Activity
+              </h3>
+              <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">
+                3 action items
+              </span>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {actionCards.map(renderStatCard)}
+          </div>
+        </section>
+
+        <section className="min-w-0 scroll-mt-24 sm:order-4 h-full rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
           <div className="flex items-center justify-between">
             <div>
               <p className="text-sm font-semibold text-slate-900">Leave Balances</p>

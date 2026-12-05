@@ -114,11 +114,11 @@ export function validateStrongPassword(rawPassword: unknown): string | null {
 
 export const createEmployeeSchema = z
   .object({
-    first_name: z.string({ required_error: 'First name is required.' }).trim().min(1, 'First name is required.'),
-    last_name: z.string({ required_error: 'Last name is required.' }).trim().min(1, 'Last name is required.'),
-    company_email: z.unknown(),
-    personal_email: z.unknown(),
-    phone: z.unknown(),
+    first_name: z.string({ error: (issue) => issue.input === undefined ? 'First name is required.' : undefined }).trim().min(1, 'First name is required.'),
+    last_name: z.string({ error: (issue) => issue.input === undefined ? 'Last name is required.' : undefined }).trim().min(1, 'Last name is required.'),
+    company_email: z.unknown().optional(),
+    personal_email: z.unknown().optional(),
+    phone: z.unknown().optional(),
     password: z.unknown().optional(),
     temporary_password: z.unknown().optional(),
     confirm_password: z.unknown().optional(),
