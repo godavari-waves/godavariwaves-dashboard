@@ -1,11 +1,10 @@
 # Godavari Waves EMS — Two-Developer Collaboration & Aiven Cloud MySQL Guide
 
-Repository: `https://github.com/ranjurandi/godavariwaves-dashboard.git`
+Upstream: `https://github.com/ranjurandi/godavariwaves-dashboard.git`
 
-This repository contains **one shared Express + TypeScript + Sequelize backend** (`employee_dashboard-backend`), **one shared MySQL 8 cloud database** (`godavari_waves` on Aiven Free MySQL), and **one React + Vite + TypeScript frontend** (`employee_dashboard-frontend`) serving both portals:
+Fork: `https://github.com/nidigondashivani-code/godavariwaves-dashboard.git`
 
-* **Admin Dashboard (`/admin`)** — Owned and maintained by **Friend** (the single visual design source of truth).
-* **Employee Dashboard (`/employee/*`)** — Owned and maintained by **You** (mirrors the exact Admin Dashboard solid-color design system).
+The API and frontend serve the Super Admin dashboard at `/super-admin`, the Admin dashboard at `/admin`, and the Employee dashboard at `/employee/dashboard`. Aiven MySQL is the live database. Use separate local MySQL data for development and tests.
 
 ---
 
@@ -26,67 +25,31 @@ This repository contains **one shared Express + TypeScript + Sequelize backend**
 
 ---
 
-## 2. Aiven Free MySQL 8 Setup Guide (Shared Cloud Database)
+## 2. Local and Live MySQL
 
-Official free tier: `https://aiven.io/free-mysql-database`
+### Restore a local schema
 
-### Step A — Create the Free MySQL Service (One-Time, Account Owner)
-1. Sign in to [Aiven Console](https://console.aiven.io/) and click **Create service → MySQL**.
-2. Select the **Free** plan (verify `$0/month` — do **not** select a paid tier).
-3. Choose **MySQL 8** and the region closest to both developers.
-4. Once the service status is **Running**, open the service Overview page and collect:
-   * **Host** (`DB_HOST`)
-   * **Port** (`DB_PORT`)
-   * **User** (`DB_USER`, usually `avnadmin`)
-   * **Password** (`DB_PASSWORD`)
-   * Download the **CA Certificate** (`ca.pem`).
-5. Create the database `godavari_waves` in Aiven Console (**Databases** tab → **Create database** → `godavari_waves`) — or reuse your existing database name if already created.
+1. Create a new, empty MySQL 8 database on your local server. From the repository root, import [local_dump.sql](./local_dump.sql) using MySQL CLI or MySQL Workbench.
 
-### Step B — Configure Local Private Environment (Both Developers)
-1. Save the downloaded Aiven CA certificate at:
-   ```text
-   employee_dashboard-backend\certs\ca.pem
-   ```
-2. Copy `.env.example` to `.env` inside `employee_dashboard-backend\`:
    ```powershell
-   Copy-Item employee_dashboard-backend\.env.example employee_dashboard-backend\.env
+   mysql --host=127.0.0.1 --port=3307 --user YOUR_LOCAL_USER --password --database YOUR_EMPTY_DB --execute "source local_dump.sql"
    ```
-3. Open `employee_dashboard-backend\.env` privately and enter your Aiven values:
-   ```env
-   PORT=5000
-   NODE_ENV=development
-   CLIENT_URL=http://localhost:5173
 
-   DB_HOST=<your-aiven-service>.aivencloud.com
-   DB_PORT=<your-aiven-port>
-   DB_NAME=godavari_waves
-   DB_USER=avnadmin
-   DB_PASSWORD=<your-private-aiven-password>
-   DB_DIALECT=mysql
-   DB_SSL=true
-   DB_CA_CERT_PATH=certs/ca.pem
-   DB_SSL_REJECT_UNAUTHORIZED=true
+   The snapshot contains all 34 live table definitions, indexes, and foreign keys. It excludes application data and migration-history rows. The script creates tables and expects an empty database.
 
-   JWT_ACCESS_SECRET=<shared-strong-secret-min-32-chars>
-   JWT_ACCESS_EXPIRY=1d
-   JWT_REFRESH_SECRET=<shared-strong-refresh-secret-min-32-chars>
-   JWT_REFRESH_EXPIRY=7d
-   ```
-   *(Share credentials and `ca.pem` privately over encrypted chat/password manager — NEVER via GitHub.)*
+2. Copy `employee_dashboard-backend/.env.example` to `employee_dashboard-backend/.env` if you do not already have a local file. Set `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD` to the local server. For a new database, set a private `SUPER_ADMIN_PASSWORD` before the first startup. Backend startup seeds roles, permissions, settings, and the initial Super Admin.
 
-4. Verify connectivity and inspect the live schema **read-only** BEFORE running migrations:
-   ```powershell
-   npm.cmd --prefix employee_dashboard-backend run db:test-connection
-   ```
-   This verifies DNS, TCP port, SSL/TLS handshake, MySQL authentication, database existence, Sequelize connection, existing tables, and `SequelizeMeta` status without printing passwords or modifying data.
+### Check and update the live schema
 
-5. **Safe Schema Initialization / Migrations**:
-   * **If `db:test-connection` reports 0 tables (brand-new empty `godavari_waves`)**: start the backend once (`npm.cmd --prefix employee_dashboard-backend run dev`) to create tables non-destructively and seed default roles, 4 departments (`Software Development`, `Digital Marketing`, `Sales`, `Administration`), designations, leave types, holidays, and initial Admin account (`admin@godavariwaves.com`).
-   * **If `db:test-connection` reports existing tables**: inspect existing tables first, then run only safe additive migrations:
-     ```powershell
-     npm.cmd --prefix employee_dashboard-backend run migrate
-     ```
-   * **NEVER** run `sequelize.sync({ force: true })`, `DROP TABLE`, or `TRUNCATE` on the shared database.
+Keep live settings in the hosting environment or in a private `.env.production` file. Preserve the TLS configuration and use the read-only connection and schema diagnostic before reviewing schema changes.
+
+```powershell
+$env:ENV_FILE = '.env.production'
+npm.cmd --prefix employee_dashboard-backend run db:test-connection
+Remove-Item Env:ENV_FILE
+```
+
+Compare live columns, indexes, and foreign keys before applying a migration. The snapshot includes the `sequelizemeta` table without its rows. An empty migration table can coexist with schema changes already applied by backend startup or standalone migrations. Apply only verified migrations that match the target schema. Refresh the snapshot from live table definitions after schema changes are applied.
 
 ---
 
@@ -94,7 +57,7 @@ Official free tier: `https://aiven.io/free-mysql-database`
 
 ### Before Starting Any Work (Both Developers)
 ```powershell
-cd C:\Users\Hp\Documents\godavariwaves-dashboard
+Set-Location C:\path\to\godavariwaves-dashboard
 git status
 git fetch --all --prune
 git checkout main
@@ -102,6 +65,8 @@ git pull --ff-only origin main
 ```
 
 ### Working on Feature Branches
+
+Use `origin` for Rajani’s upstream repository and `fork` for the personal fork when both are configured. Push feature branches for review and open the pull request against upstream `main`. The current Render service builds the fork’s `main`.
 * **Friend (Admin changes)**:
   ```powershell
   git checkout -b admin-dashboard-feature
@@ -149,11 +114,16 @@ npm.cmd --prefix employee_dashboard-frontend install
 ```
 
 ### Start Backend & Frontend (Two Separate PowerShell Terminals)
+
 ```powershell
-# Terminal 1 — Shared Express + TypeScript Backend (http://localhost:5000)
+# Terminal 1 — Express and local MySQL
+$env:ENV_FILE = '.env'
+$env:PORT = '5002'
 npm.cmd --prefix employee_dashboard-backend run dev
 
-# Terminal 2 — Shared React + Vite Frontend (http://localhost:5173)
+# Terminal 2 — React + Vite
+$env:VITE_API_BASE_URL = 'http://localhost:5002/api/v1'
+$env:VITE_SOCKET_URL = 'http://localhost:5002'
 npm.cmd --prefix employee_dashboard-frontend run dev
 ```
 
@@ -168,6 +138,7 @@ npm.cmd --prefix employee_dashboard-backend run build
 # 3. Verify frontend TypeScript & Vite production build
 npm.cmd --prefix employee_dashboard-frontend run build
 
-# 4. Run full API, RBAC, and live MySQL E2E verification suite
+# 4. Run the API verification suite against a disposable local database
+# The script can create and modify test records.
 npm.cmd --prefix employee_dashboard-backend run verify
 ```

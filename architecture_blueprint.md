@@ -23,8 +23,8 @@ graph TD
     subgraph GatewayMiddleware ["Express Middleware & Gateway Pipeline"]
         CorsHelmet["Security: Helmet, CORS, Rate Limiter"]
         AuthMiddleware["JWT Authentication Guard"]
-        RBAC["Role & Permission Middleware (Admin / Employee)"]
-        Validator["Joi / Zod Request Validation Middleware"]
+        RBAC["Role & Permission Middleware (Super Admin / Admin / Employee)"]
+        Validator["Zod Request Validation Middleware"]
         AuditInterceptor["Audit Log Interceptor & Error Handler"]
     end
 
@@ -38,7 +38,7 @@ graph TD
 
     subgraph PersistenceLayer ["Data & Storage Layer"]
         SequelizeORM["Sequelize ORM (Models, Migrations, Seeders)"]
-        MySQL[("MySQL Workbench 8.0 Database (25 Tables)")]
+        MySQL[("Aiven MySQL 8 (34 Base Tables)")]
         DiskStorage["Multer File Storage (Uploads: Avatars, Reports, Docs)"]
     end
 
@@ -167,64 +167,24 @@ employee_dashboard-frontend/
 
 ---
 
-## 3. Database Schema Design (MySQL 8.0 & Sequelize ORM)
+## 3. Database Schema (MySQL 8 and Sequelize)
 
-```mermaid
-erDiagram
-    Users ||--o| Employees : "has profile"
-    Roles ||--o{ Users : "assigned to"
-    Roles ||--|{ RolePermissions : "contains"
-    Permissions ||--|{ RolePermissions : "granted to"
+The live Aiven MySQL schema contains **34 base tables**. [local_dump.sql](./local_dump.sql) captures their column definitions, indexes, and foreign keys as of 2026-12-05. It can initialize an empty local schema. Application records, credentials, and migration-history rows are excluded.
 
-    Departments ||--o{ Designations : "categorizes"
-    Departments ||--o{ Employees : "belongs to"
-    Designations ||--o{ Employees : "holds title"
+| Module | Tables |
+| --- | --- |
+| Authentication and permissions | `users`, `roles`, `permissions`, `role_permissions` |
+| Branches and workforce | `branches`, `branch_timings`, `departments`, `designations`, `employees`, `employee_transfers` |
+| Attendance | `attendance`, `attendance_logs`, `attendance_corrections` |
+| Leave and scheduling | `leave_types`, `leave_balances`, `leave_requests`, `leave_conflicts`, `holidays`, `calendar_events`, `teams`, `team_members`, `team_leave_rules` |
+| Tasks and performance | `tasks`, `task_assignments`, `task_updates`, `work_updates`, `performance_reviews` |
+| Communications and records | `announcements`, `notifications`, `profile_update_requests`, `employee_history`, `audit_logs` |
+| Configuration and migrations | `settings`, `sequelizemeta` |
 
-    Employees ||--o{ Attendance : "records"
-    Attendance ||--o{ AttendanceLogs : "detailed punches"
-
-    LeaveTypes ||--o{ LeaveBalances : "tracks"
-    LeaveTypes ||--o{ LeaveRequests : "requested as"
-    Employees ||--o{ LeaveBalances : "owns balance"
-    Employees ||--o{ LeaveRequests : "files"
-
-    Employees ||--o{ Tasks : "created by"
-    Tasks ||--o{ TaskAssignments : "assigned to"
-    Employees ||--o{ TaskAssignments : "handles"
-    Tasks ||--o{ TaskUpdates : "has status notes"
-    Employees ||--o{ TaskUpdates : "submits"
-
-    Employees ||--o{ PerformanceReviews : "reviewed"
-    Users ||--o{ Notifications : "receives"
-    Employees ||--o{ EmployeeHistory : "lifecycle log"
-    Users ||--o{ AuditLogs : "actions traced"
-```
-
-### Table Master Matrix (21 Tables)
-
-| # | Table Name | Key Constraints & Relations | Business Purpose |
-|---|------------|-----------------------------|------------------|
-| 1 | `Roles` | Strictly 2 Roles: `Admin`, `Employee` | Core RBAC role entities. |
-| 2 | `Permissions` | Unique slugs (`employee:create`, `attendance:approve`) | Granular access primitives. |
-| 3 | `RolePermissions` | Composite PK (`role_id`, `permission_id`) | Permission assignments. |
-| 4 | `Departments` | 4 Authorized: Software Dev, Digital Mktg, Sales, Admin | Master departmental units. |
-| 5 | `Designations` | FK `department_id`, Title, Level | Job titles within departments. |
-| 6 | `Users` | FK `role_id`, Unique `company_email` | Credentials & authentication. |
-| 7 | `Employees` | FK `user_id`, FK `department_id`, FK `designation_id` | Master employee profile record. |
-| 8 | `Attendance` | FK `employee_id`, UNIQUE(`employee_id`, `date`) | Daily aggregated attendance. |
-| 9 | `AttendanceLogs` | FK `attendance_id`, Punch IN/OUT | Audit trail of raw punch events. |
-| 10 | `LeaveTypes` | Casual, Sick, Emergency | Leave category policies. |
-| 11 | `LeaveBalances` | FK `employee_id`, FK `leave_type_id` | Running balance ledger. |
-| 12 | `LeaveRequests` | FK `employee_id`, FK `actioned_by` | Leave application lifecycle. |
-| 13 | `Holidays` | UNIQUE(`date`), Holiday Name | Official company holidays. |
-| 14 | `Tasks` | FK `created_by` -> `Users` | Task management master entity. |
-| 15 | `TaskAssignments` | FK `task_id`, FK `employee_id` | Eligible role task assignment. |
-| 16 | `TaskUpdates` | FK `task_id`, FK `employee_id` | Progress notes & developer updates. |
-| 17 | `PerformanceReviews` | FK `employee_id`, FK `reviewer_id` | Appraisal scores & feedback. |
-| 18 | `Notifications` | FK `user_id`, Priority, Category | Real-time notification store. |
-| 19 | `EmployeeHistory` | FK `employee_id`, Event Type, JSON diff | Immutable lifecycle audit trail. |
-| 20 | `AuditLogs` | FK `user_id`, IP, Action, Entity | System compliance log. |
-| 21 | `Settings` | Key-Value pairs, Type Enums | Dynamic office policy settings. |
+- Accounts share the `users` table. The email and Super Admin slot have unique indexes. Roles and permissions control portal access. Employee profiles link to users through unique `employees.user_id`.
+- Branches have distinct names and codes and a single timing row per branch. Department names and codes are unique within a branch. The API enforces scope where the schema uses branch IDs without foreign keys.
+- Attendance has one row per employee and office date. The first and last punches use `clock_in` and `clock_out`. The middle punches use `afternoon_clock_in` and `afternoon_clock_out`. Both session durations are stored in seconds and the finalized total is recorded in `working_minutes` and `working_hours`. The browser advances live timers using stored timestamps.
+- Foreign-key delete behavior varies by relationship. Consult the SQL snapshot when changing parent tables. Backend startup seeds required reference records and applies selected additive schema changes.
 
 ---
 
@@ -241,7 +201,7 @@ erDiagram
   - **Leave Management**: `Apply Leave`, `View Team Leaves`, `Approve/Reject Leave`.
   - **Task Management**: `View Tasks`, `Create Task`, `Assign Task`, `Submit Daily Update`.
   - **Departments & Roles**: `View`, `Manage Team Leads`, `Configure Designations`.
-- **Audit & Activity Tracking**: Every permission modification is recorded in `RoleActivityLogs` and `RoleAuditHistory` capturing timestamp, affected role, changed permissions, and Administrator identity.
+- **Audit & Activity Tracking**: Permission changes are recorded in `audit_logs` with the timestamp, affected role, and actor.
 
 ---
 
