@@ -22,7 +22,6 @@ import { useAuth } from '../../../context/AuthContext';
 import {
   calculateLateMinutesFromClockIn,
   formatLateDuration,
-  formatWorkingDuration,
   formatAttendanceWorkingTimer,
   hasActiveAttendanceTimer,
 } from '../../../helpers/attendance.helper';
@@ -606,12 +605,6 @@ export const EmployeeDashboardPage: React.FC = () => {
                 <span>Status <strong>{todayAttendance?.status || summary.todayAttendanceStatus}</strong></span>
                 <span>Last punch <strong>{formatTime(lastPunch?.time)}</strong></span>
                 {todayAttendance?.clock_out && <strong className="text-emerald-700">Attendance completed</strong>}
-                {todayAttendance?.morning_session_minutes != null && (
-                  <span>Morning session <strong>{formatWorkingDuration(todayAttendance.morning_session_minutes, null, '0 Minutes')}</strong></span>
-                )}
-                {todayAttendance?.afternoon_session_minutes != null && (
-                  <span>Afternoon session <strong>{formatWorkingDuration(todayAttendance.afternoon_session_minutes, null, '0 Minutes')}</strong></span>
-                )}
               </div>
             </>
           ) : (

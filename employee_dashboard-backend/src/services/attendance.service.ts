@@ -102,12 +102,8 @@ export class AttendanceService {
     if (!sessionStart || sessionStart > now || !record?.clock_in) {
       throw new AppError(`Complete ${previous} before ${label}.`, 409);
     }
-    const morningSeconds = calculateSessionSeconds(record.clock_in, record.afternoon_clock_in ?? now);
-    const sessionValues = event === 'afternoon-out'
-      ? { afternoon_session_seconds: calculateSessionSeconds(sessionStart, now) }
-      : {};
     const [updated] = await Attendance.update({
-      [field]: now, four_punch_day: true, morning_session_seconds: morningSeconds, ...sessionValues,
+      [field]: now, four_punch_day: true,
     }, {
       where: {
         employee_id: employeeId,
@@ -200,7 +196,7 @@ export class AttendanceService {
         }
         if (raw.clock_out) {
           const clockOutDate = new Date(String(raw.clock_out));
-          if (!isNaN(clockOutDate.getTime()) && workingMinutes === 0 && !raw.four_punch_day) {
+          if (!raw.is_corrected && !isNaN(clockOutDate.getTime())) {
             const dur = calculateWorkingDuration(clockInDate, clockOutDate);
             workingMinutes = dur.workingMinutes;
             workingHours = dur.workingHours;
@@ -222,16 +218,11 @@ export class AttendanceService {
     }
 
     const lateDuration = formatLateDuration(lateMinutes);
-    const morningSeconds = record.clock_in && record.afternoon_clock_in
-      ? (record.is_corrected ? null : record.morning_session_seconds) ??
-        calculateSessionSeconds(record.clock_in, record.afternoon_clock_in)
-      : null;
-    const afternoonSeconds = record.afternoon_clock_in && record.afternoon_clock_out
-      ? record.clock_out && record.afternoon_session_seconds == null
-        ? calculateSessionSeconds(record.afternoon_clock_out, record.clock_out)
-        : record.afternoon_session_seconds ?? calculateSessionSeconds(record.afternoon_clock_in, record.afternoon_clock_out)
-      : null;
-    const workingSeconds = !record.clock_out && !record.is_corrected && record.clock_in && liveNow
+    const morningSeconds = record.morning_session_seconds ?? null;
+    const afternoonSeconds = record.afternoon_session_seconds ?? null;
+    const workingSeconds = !record.is_corrected && record.clock_in && record.clock_out
+      ? calculateSessionSeconds(record.clock_in, record.clock_out)
+      : !record.clock_out && !record.is_corrected && record.clock_in && liveNow
       ? calculateSessionSeconds(record.clock_in, liveNow)
       : workingMinutes * 60;
     if (!record.clock_out && !record.is_corrected && liveNow) {
@@ -425,12 +416,6 @@ export class AttendanceService {
     const emp = await Employee.findByPk(employeeId);
     const now = punchTime ?? new Date();
     const policy = await this.getOfficePolicySettings(emp?.branch_id ?? null);
-    const sessions = punchTime && attendance.afternoon_clock_in && attendance.afternoon_clock_out
-      ? {
-        morning_session_seconds: calculateSessionSeconds(attendance.clock_in, attendance.afternoon_clock_in),
-        afternoon_session_seconds: calculateSessionSeconds(attendance.afternoon_clock_out, now),
-      }
-      : null;
     const workingMinutes = calculateWorkingDuration(attendance.clock_in, now).workingMinutes;
     const workingHours = Number((workingMinutes / 60).toFixed(2));
     const status = determineAttendanceStatus(
@@ -447,7 +432,6 @@ export class AttendanceService {
       clock_out: now,
       working_minutes: workingMinutes,
       working_hours: workingHours,
-      ...sessions,
       status,
       ...(notes ? { notes } : {}),
     }, {
