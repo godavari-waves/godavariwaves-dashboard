@@ -519,6 +519,8 @@ export const initializeDatabase = async (): Promise<void> => {
     { table: 'attendance', column: 'afternoon_clock_in', ddl: 'ALTER TABLE attendance ADD COLUMN afternoon_clock_in DATETIME NULL' },
     { table: 'attendance', column: 'afternoon_clock_out', ddl: 'ALTER TABLE attendance ADD COLUMN afternoon_clock_out DATETIME NULL' },
     { table: 'attendance', column: 'four_punch_day', ddl: 'ALTER TABLE attendance ADD COLUMN four_punch_day TINYINT(1) NOT NULL DEFAULT 0' },
+    { table: 'attendance', column: 'morning_session_seconds', ddl: 'ALTER TABLE attendance ADD COLUMN morning_session_seconds INT UNSIGNED NULL' },
+    { table: 'attendance', column: 'afternoon_session_seconds', ddl: 'ALTER TABLE attendance ADD COLUMN afternoon_session_seconds INT UNSIGNED NULL' },
     { table: 'users', column: 'branch_id', ddl: 'ALTER TABLE users ADD COLUMN branch_id INT NULL AFTER role_id' },
     { table: 'users', column: 'created_by_user_id', ddl: 'ALTER TABLE users ADD COLUMN created_by_user_id INT NULL AFTER branch_id' },
     { table: 'employees', column: 'branch_id', ddl: 'ALTER TABLE employees ADD COLUMN branch_id INT NULL AFTER reporting_manager_id' },

@@ -177,23 +177,64 @@ export const formatWorkingTimer = (clockInIso?: string | null, nowMs: number = D
   if (!clockInIso) return '00:00:00';
   const startMs = new Date(clockInIso).getTime();
   if (Number.isNaN(startMs)) return '00:00:00';
-  const totalSeconds = Math.max(0, Math.floor((nowMs - startMs) / 1000));
+  return formatDurationClock((nowMs - startMs) / 1000);
+};
+
+const formatDurationClock = (seconds: number): string => {
+  const totalSeconds = Math.max(0, Math.floor(seconds) || 0);
   const hrs = Math.floor(totalSeconds / 3600);
   const mins = Math.floor((totalSeconds % 3600) / 60);
   const secs = totalSeconds % 60;
   return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 };
 
+type AttendanceTimerRecord = {
+  clock_in?: string | null;
+  clock_out?: string | null;
+  afternoon_clock_in?: string | null;
+  afternoon_clock_out?: string | null;
+  morning_session_seconds?: number | null;
+  afternoon_session_seconds?: number | null;
+  working_seconds?: number;
+  working_minutes?: number;
+  working_hours?: number;
+};
+
+export const hasActiveAttendanceTimer = (record?: AttendanceTimerRecord | null): boolean =>
+  Boolean(record?.clock_in && !record.clock_out && !record.afternoon_clock_out);
+
 export const formatAttendanceWorkingTimer = (
-  attendance: {
-    clock_in?: string | null;
-    afternoon_clock_in?: string | null;
-    afternoon_clock_out?: string | null;
-  },
-  nowMs: number
+  attendance?: AttendanceTimerRecord | null,
+  nowMs?: number
 ): string => {
-  if (!attendance.afternoon_clock_in) return formatWorkingTimer(attendance.clock_in, nowMs);
-  const morning = Math.max(0, Date.parse(attendance.afternoon_clock_in) - Date.parse(attendance.clock_in ?? ''));
-  const afternoon = attendance.afternoon_clock_out ? Math.max(0, nowMs - Date.parse(attendance.afternoon_clock_out)) : 0;
-  return formatWorkingTimer(new Date(0).toISOString(), (morning || 0) + (afternoon || 0));
+  if (!attendance) return '00:00:00';
+  if (attendance.clock_out) {
+    const seconds = attendance.working_seconds ??
+      Math.round((Number(attendance.working_minutes) || Number(attendance.working_hours) * 60 || 0) * 60);
+    return formatDurationClock(seconds);
+  }
+  if (attendance.afternoon_clock_out) {
+    const seconds = attendance.afternoon_session_seconds;
+    return seconds != null
+      ? formatDurationClock(seconds)
+      : formatWorkingTimer(attendance.afternoon_clock_in, Date.parse(attendance.afternoon_clock_out));
+  }
+  if (nowMs !== undefined) {
+    return formatWorkingTimer(attendance.afternoon_clock_in ?? attendance.clock_in, nowMs);
+  }
+  if (attendance.afternoon_clock_in) {
+    return attendance.morning_session_seconds == null
+      ? formatWorkingTimer(attendance.clock_in, Date.parse(attendance.afternoon_clock_in))
+      : formatDurationClock(attendance.morning_session_seconds);
+  }
+  return '00:00:00';
+};
+
+export const formatReportWorkingHours = (row: {
+  workingTimerStartedAt?: string | null;
+  workingHoursText?: string;
+  workingMinutes?: number;
+}, nowMs: number): string => {
+  if (row.workingTimerStartedAt) return formatWorkingTimer(row.workingTimerStartedAt, nowMs);
+  return row.workingHoursText || (row.workingMinutes ? formatDurationClock(row.workingMinutes * 60) : '—');
 };

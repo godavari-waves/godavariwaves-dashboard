@@ -21,6 +21,7 @@ import {
   formatDateDDMMMYYYY,
   formatDateDisplay,
   formatDateTime12Hour,
+  formatDurationClock,
   formatGeneratedDateTime,
   formatTime12Hour,
   formatWorkingDurationText,
@@ -34,6 +35,7 @@ import {
 import { generateAttendancePdfBuffer, AttendancePdfRow } from '../utils/attendancePdf.util';
 import {
   calculateLateMinutes,
+  calculateSessionSeconds,
   calculateWorkingDuration,
   determineAttendanceStatus,
   determineClockInStatus,
@@ -94,13 +96,26 @@ export class AttendanceService {
 
     const field = event === 'afternoon-in' ? 'afternoon_clock_in' : 'afternoon_clock_out';
     const prerequisite = event === 'afternoon-in' ? 'clock_in' : 'afternoon_clock_in';
-    const [updated] = await Attendance.update({ [field]: now, four_punch_day: true }, {
+    const previous = event === 'afternoon-in' ? 'Morning Clock-In' : 'Afternoon Clock-In';
+    if (record?.clock_out || record?.is_approved) throw new AppError('Attendance is closed for today.', 409);
+    const sessionStart = record?.[prerequisite];
+    if (!sessionStart || sessionStart > now || !record?.clock_in) {
+      throw new AppError(`Complete ${previous} before ${label}.`, 409);
+    }
+    const morningSeconds = calculateSessionSeconds(record.clock_in, record.afternoon_clock_in ?? now);
+    const sessionValues = event === 'afternoon-out'
+      ? { afternoon_session_seconds: calculateSessionSeconds(sessionStart, now) }
+      : {};
+    const [updated] = await Attendance.update({
+      [field]: now, four_punch_day: true, morning_session_seconds: morningSeconds, ...sessionValues,
+    }, {
       where: {
         employee_id: employeeId,
         date: dateStr,
         clock_out: null,
         is_approved: false,
-        [prerequisite]: { [Op.lte]: now },
+        clock_in: record.clock_in,
+        [prerequisite]: sessionStart,
         [field]: null,
       },
     });
@@ -108,8 +123,7 @@ export class AttendanceService {
       const latest = await Attendance.findOne({ where: { employee_id: employeeId, date: dateStr } });
       if (latest?.[field]) throw duplicate();
       if (latest?.clock_out || latest?.is_approved) throw new AppError('Attendance is closed for today.', 409);
-      const previous = event === 'afternoon-in' ? 'Morning Clock-In' : 'Afternoon Clock-In';
-      throw new AppError(`Complete ${previous} before ${label}.`, 409);
+      throw new AppError('Attendance has changed. Check your latest punches before trying again.', 409);
     }
     const employee = await Employee.findByPk(employeeId, { attributes: ['branch_id'] });
     emitHrmsSync('attendance', event, { employeeId, branchId: employee?.branch_id ?? null, date: dateStr });
@@ -207,12 +221,23 @@ export class AttendanceService {
     }
 
     const lateDuration = formatLateDuration(lateMinutes);
-    const morningSessionMinutes = record.clock_in && record.afternoon_clock_in
-      ? calculateWorkingDuration(record.clock_in, record.afternoon_clock_in).workingMinutes
+    const morningSeconds = record.clock_in && record.afternoon_clock_in
+      ? (record.is_corrected ? null : record.morning_session_seconds) ??
+        calculateSessionSeconds(record.clock_in, record.afternoon_clock_in)
       : null;
-    const afternoonSessionMinutes = record.afternoon_clock_out && record.clock_out
-      ? calculateWorkingDuration(record.afternoon_clock_out, record.clock_out).workingMinutes
+    const afternoonSeconds = record.afternoon_clock_in && record.afternoon_clock_out
+      ? record.clock_out && record.afternoon_session_seconds == null
+        ? calculateSessionSeconds(record.afternoon_clock_out, record.clock_out)
+        : record.afternoon_session_seconds ?? calculateSessionSeconds(record.afternoon_clock_in, record.afternoon_clock_out)
       : null;
+    const workingSeconds = !record.is_corrected && morningSeconds != null && afternoonSeconds != null &&
+      (!record.clock_out || record.afternoon_session_seconds != null)
+      ? morningSeconds + afternoonSeconds
+      : workingMinutes * 60;
+    if (!record.clock_out && afternoonSeconds != null && !record.is_corrected) {
+      workingMinutes = Math.floor(workingSeconds / 60);
+      workingHours = Number((workingMinutes / 60).toFixed(2));
+    }
     const workingDuration = formatWorkingDurationText(workingMinutes, workingHours);
     return {
       ...raw,
@@ -223,8 +248,9 @@ export class AttendanceService {
       working_minutes: workingMinutes,
       working_hours: workingHours,
       working_duration: workingDuration,
-      morning_session_minutes: morningSessionMinutes,
-      afternoon_session_minutes: afternoonSessionMinutes,
+      morning_session_minutes: morningSeconds == null ? null : Math.floor(morningSeconds / 60),
+      afternoon_session_minutes: afternoonSeconds == null ? null : Math.floor(afternoonSeconds / 60),
+      working_seconds: workingSeconds,
       status,
     };
   }
@@ -399,9 +425,14 @@ export class AttendanceService {
     const emp = await Employee.findByPk(employeeId);
     const now = punchTime ?? new Date();
     const policy = await this.getOfficePolicySettings(emp?.branch_id ?? null);
-    const workingMinutes = punchTime && attendance.afternoon_clock_in && attendance.afternoon_clock_out
-      ? calculateWorkingDuration(attendance.clock_in, attendance.afternoon_clock_in).workingMinutes +
-        calculateWorkingDuration(attendance.afternoon_clock_out, now).workingMinutes
+    const sessions = punchTime && attendance.afternoon_clock_in && attendance.afternoon_clock_out
+      ? {
+        morning_session_seconds: calculateSessionSeconds(attendance.clock_in, attendance.afternoon_clock_in),
+        afternoon_session_seconds: calculateSessionSeconds(attendance.afternoon_clock_in, attendance.afternoon_clock_out),
+      }
+      : null;
+    const workingMinutes = sessions
+      ? Math.floor((sessions.morning_session_seconds + sessions.afternoon_session_seconds) / 60)
       : calculateWorkingDuration(attendance.clock_in, now).workingMinutes;
     const workingHours = Number((workingMinutes / 60).toFixed(2));
     const status = determineAttendanceStatus(
@@ -418,6 +449,7 @@ export class AttendanceService {
       clock_out: now,
       working_minutes: workingMinutes,
       working_hours: workingHours,
+      ...sessions,
       status,
       ...(notes ? { notes } : {}),
     }, {
@@ -1014,7 +1046,8 @@ export class AttendanceService {
     const companyName =
       settingMap.get('company_name') || 'Godavari Wave Technologies Pvt. Ltd.';
     const defaultAutoAbsentTime = policy.absentTime || settingMap.get('auto_absent_time') || OFFICE_POLICY.AUTO_ABSENT_TIME;
-    const nowMinutes = getOfficeDateParts(new Date()).minutesOfDay;
+    const reportNow = new Date();
+    const nowMinutes = getOfficeDateParts(reportNow).minutesOfDay;
 
     const attendanceMap = new Map<string, Attendance>();
     for (const rec of attendanceRows) {
@@ -1061,6 +1094,7 @@ export class AttendanceService {
       afternoonClockOut: string | null;
       workingMinutes: number;
       workingHoursText: string;
+      workingTimerStartedAt: string | null;
       lateMinutes: number;
       lateDuration: string;
       status: string;
@@ -1110,6 +1144,7 @@ export class AttendanceService {
         let logoutTime: string | null = null;
         let workingMinutes = 0;
         let workingHoursText = '-';
+        let workingTimerStartedAt: string | null = null;
         let lateMinutes = 0;
         let lateDuration = '0 mins';
         let isCorrected = false;
@@ -1130,10 +1165,15 @@ export class AttendanceService {
           lateDuration = String(serialized?.late_duration || formatLateDuration(lateMinutes));
           isCorrected = Boolean(rec.is_corrected);
           isOnline = Boolean(rec.clock_in && !rec.clock_out && dateStr === today);
-          if (loginTime && !logoutTime && status !== 'Absent') {
-            workingHoursText = 'In Progress';
-          } else {
-            workingHoursText = workingMinutes > 0 ? formatWorkingDurationText(workingMinutes, 0) : '-';
+          if (rec.clock_in && !rec.clock_out && !rec.afternoon_clock_out && dateStr === today && status !== 'Absent') {
+            workingTimerStartedAt = (rec.afternoon_clock_in ?? rec.clock_in).toISOString();
+            workingHoursText = formatDurationClock(calculateSessionSeconds(rec.afternoon_clock_in ?? rec.clock_in, reportNow));
+          }
+          if (rec.clock_in && rec.clock_out) {
+            workingHoursText = formatDurationClock(Number(serialized?.working_seconds ?? workingMinutes * 60));
+          } else if (rec.afternoon_clock_in && rec.afternoon_clock_out) {
+            workingHoursText = formatDurationClock(rec.afternoon_session_seconds ??
+              calculateSessionSeconds(rec.afternoon_clock_in, rec.afternoon_clock_out));
           }
           remarks =
             (rec.notes && rec.notes.trim()) ||
@@ -1183,6 +1223,7 @@ export class AttendanceService {
           afternoonClockOut: rec?.afternoon_clock_out ? formatTime12Hour(rec.afternoon_clock_out) : null,
           workingMinutes,
           workingHoursText,
+          workingTimerStartedAt,
           lateMinutes,
           lateDuration,
           status,

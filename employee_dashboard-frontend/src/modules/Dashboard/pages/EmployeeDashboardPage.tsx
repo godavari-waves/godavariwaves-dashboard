@@ -24,6 +24,7 @@ import {
   formatLateDuration,
   formatWorkingDuration,
   formatAttendanceWorkingTimer,
+  hasActiveAttendanceTimer,
 } from '../../../helpers/attendance.helper';
 import {
   LoadingSpinner,
@@ -166,17 +167,28 @@ export const EmployeeDashboardPage: React.FC = () => {
   const nextPunch = punches.find((punch) => !punch.time);
   const lastPunch = [...punches].reverse().find((punch) => punch.time);
 
-  const activeClockInIso =
-    data?.todayAttendance?.clock_in && !data?.todayAttendance?.clock_out
-      ? data.todayAttendance.clock_in
-      : null;
+  const timerRunning = hasActiveAttendanceTimer(data?.todayAttendance);
+  const shiftComplete = Boolean(data?.todayAttendance?.clock_out);
 
   useEffect(() => {
-    if (!activeClockInIso && !usesDailyPunches) return;
+    if (!timerRunning && (!usesDailyPunches || shiftComplete)) return;
     setNowMs(Date.now());
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [activeClockInIso, usesDailyPunches]);
+    if (timerRunning) {
+      const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+      return () => window.clearInterval(timer);
+    }
+
+    // With no active session, only punch availability needs a clock update.
+    let timer: number;
+    const scheduleNextMinute = () => {
+      timer = window.setTimeout(() => {
+        setNowMs(Date.now());
+        scheduleNextMinute();
+      }, 60000 - Date.now() % 60000);
+    };
+    scheduleNextMinute();
+    return () => window.clearTimeout(timer);
+  }, [timerRunning, shiftComplete, usesDailyPunches]);
 
   const handleClockIn = useCallback(async (event = 'morning-in') => {
     setClockLoading(true);
@@ -328,20 +340,9 @@ export const EmployeeDashboardPage: React.FC = () => {
   } = data || EMPTY_DASHBOARD_DATA;
 
   const liveWorkingHoursDisplay = useMemo(() => {
-    if (todayAttendance?.clock_in && !todayAttendance?.clock_out) {
-      return formatAttendanceWorkingTimer(todayAttendance, nowMs);
-    }
-    return (
-      todayAttendance?.working_duration ||
-      formatWorkingDuration(
-        todayAttendance?.working_minutes,
-        todayAttendance?.working_hours ?? summary.workingHours,
-        '0 Minutes'
-      )
-    );
+    return formatAttendanceWorkingTimer(todayAttendance, nowMs);
   }, [
     todayAttendance,
-    summary.workingHours,
     nowMs,
   ]);
 
@@ -356,7 +357,7 @@ export const EmployeeDashboardPage: React.FC = () => {
     {
       title: 'Working Hours Today',
       valueDisplay: liveWorkingHoursDisplay,
-      description: todayAttendance?.clock_in && !todayAttendance?.clock_out ? 'Live shift timer' : 'Logged today',
+      description: timerRunning ? 'Live shift timer' : 'Logged today',
       icon: Timer,
       tone: 'blue',
       to: '/employee/attendance',
@@ -393,7 +394,7 @@ export const EmployeeDashboardPage: React.FC = () => {
       tone: 'violet',
       to: '/employee/work-updates',
     },
-  ], [liveWorkingHoursDisplay, todayAttendance?.clock_in, todayAttendance?.clock_out, summary.totalLeaveBalance, summary.pendingTasksCount, summary.completedTasksCount, summary.pendingWorkUpdatesCount]);
+  ], [liveWorkingHoursDisplay, timerRunning, summary.totalLeaveBalance, summary.pendingTasksCount, summary.completedTasksCount, summary.pendingWorkUpdatesCount]);
 
   const effectiveLateMinutes = useMemo(() => {
     const stored = Number(todayAttendance?.late_minutes || 0);

@@ -2,7 +2,8 @@ import React from 'react';
 import { Eye, History, Pencil } from 'lucide-react';
 import { ATTENDANCE_STATUS_STYLES } from '../constants/attendance.constants';
 import { AttendanceRow } from '../types/attendance.types';
-import { formatDateDDMMMYYYY, formatLateDuration, formatTime12Hour, formatWorkingDuration } from '../../../helpers/attendance.helper';
+import { formatDateDDMMMYYYY, formatLateDuration, formatTime12Hour, formatReportWorkingHours } from '../../../helpers/attendance.helper';
+import { useWorkingHoursClock } from '../hooks/useWorkingHoursClock';
 
 interface AttendanceTableProps {
   rows: AttendanceRow[];
@@ -89,7 +90,9 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({
   onViewDetails,
   onCorrect,
   onViewHistory,
-}) => (
+}) => {
+  const now = useWorkingHoursClock(rows.some((row) => row.workingTimerStartedAt));
+  return (
   <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
     <div className="hidden overflow-x-auto md:block">
       <table className="w-full min-w-[1050px] border-collapse text-left text-sm">
@@ -134,9 +137,7 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({
               <td className="whitespace-nowrap px-4 py-3">{formatTime12Hour(row.afternoonClockOut, '—')}</td>
               <td className="px-4 py-3 font-medium text-slate-700">{formatTime12Hour(row.logoutTime, '—')}</td>
               <td className="px-4 py-3 font-medium text-slate-700">
-                {row.workingMinutes > 0
-                  ? formatWorkingDuration(row.workingMinutes, 0, '—')
-                  : '—'}
+                {formatReportWorkingHours(row, now)}
               </td>
               <td className="px-4 py-3">
                 {row.loginTime ? (
@@ -192,7 +193,7 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({
             <div><span className="text-slate-500">Afternoon In</span><p className="mt-0.5 font-semibold">{formatTime12Hour(row.afternoonClockIn, '—')}</p></div>
             <div><span className="text-slate-500">Afternoon Out</span><p className="mt-0.5 font-semibold">{formatTime12Hour(row.afternoonClockOut, '—')}</p></div>
             <div><span className="text-slate-500">Evening Out</span><p className="mt-0.5 font-semibold">{formatTime12Hour(row.logoutTime, '—')}</p></div>
-            <div><span className="text-slate-500">Working</span><p className="mt-0.5 font-semibold">{row.workingMinutes > 0 ? formatWorkingDuration(row.workingMinutes, 0, '—') : '—'}</p></div>
+            <div><span className="text-slate-500">Working</span><p className="mt-0.5 font-semibold">{formatReportWorkingHours(row, now)}</p></div>
             <div><span className="text-slate-500">Late Duration</span><p className="mt-0.5 font-semibold">{row.loginTime ? (row.lateDuration || formatLateDuration(row.lateMinutes)) : '—'}</p></div>
           </div>
           <div className="mt-3 flex justify-end border-t border-slate-100 pt-2">
@@ -212,6 +213,7 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({
       )}
     </div>
   </div>
-);
+  );
+};
 
 export default AttendanceTable;
