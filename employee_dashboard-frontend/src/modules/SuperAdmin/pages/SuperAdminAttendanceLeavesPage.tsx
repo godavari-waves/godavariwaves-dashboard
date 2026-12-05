@@ -4,6 +4,7 @@ import SuperAdminLayout from '../layout/SuperAdminLayout';
 import { LoadingSpinner, StatusBadge } from '../../../components/common/UI';
 import { useToast } from '../../../providers/ToastProvider';
 import { useLiveSync } from '../../../hooks/useLiveSync';
+import { formatLateDuration } from '../../../helpers/attendance.helper';
 import { extractApiError } from '../../../api/apiClient';
 import superAdminApi, { BranchItem } from '../../../services/superAdminApi.service';
 
@@ -190,7 +191,7 @@ export function SuperAdminAttendanceLeavesPage() {
                     <th className="px-4 py-3">Afternoon Out</th>
                     <th className="px-4 py-3">Evening Out</th>
                     <th className="px-4 py-3">Hours</th>
-                    <th className="px-4 py-3">Late Minutes</th>
+                    <th className="px-4 py-3">Late Duration</th>
                     <th className="px-4 py-3 text-center">Status</th>
                   </tr>
                 </thead>
@@ -208,7 +209,7 @@ export function SuperAdminAttendanceLeavesPage() {
                       <td className="px-4 py-3 text-xs text-slate-700">{row.afternoonClockOut || '-'}</td>
                       <td className="px-4 py-3 text-xs text-slate-700">{row.logoutTime || '-'}</td>
                       <td className="px-4 py-3 text-xs text-slate-700">{row.workingHoursText || '-'}</td>
-                      <td className="px-4 py-3 text-xs text-slate-700">{row.lateMinutes ?? 0}</td>
+                      <td className="px-4 py-3 text-xs text-slate-700">{formatLateDuration(row.lateMinutes ?? 0)}</td>
                       <td className="px-4 py-3 text-center"><StatusBadge status={row.status} /></td>
                     </tr>
                   ))}

@@ -339,7 +339,7 @@ export const EmployeeAttendancePage: React.FC = () => {
                   <th className="gw-table-th px-6 py-3.5">Afternoon Clock-Out</th>
                   <th className="gw-table-th px-6 py-3.5">Evening Clock-Out</th>
                   <th className="gw-table-th px-6 py-3.5">Working Hours</th>
-                  <th className="gw-table-th px-6 py-3.5">Late Minutes</th>
+                  <th className="gw-table-th px-6 py-3.5">Late Duration</th>
                   <th className="gw-table-th px-6 py-3.5">Status</th>
                 </tr>
               </thead>
@@ -358,7 +358,7 @@ export const EmployeeAttendancePage: React.FC = () => {
                     </td>
                     <td className="px-6 py-4 text-[#6B7280]">
                       {r.clock_in
-                        ? Number(r.late_minutes || 0)
+                        ? formatLateDuration(r.late_minutes ?? 0)
                         : '—'}
                     </td>
                     <td className="px-6 py-4">

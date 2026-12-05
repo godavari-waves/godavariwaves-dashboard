@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { apiClient, extractApiError } from '../../../api/apiClient';
 import { StatusBadge } from '../../../components/common/UI';
+import { formatLateDuration } from '../../../helpers/attendance.helper';
 import { useLiveSync } from '../../../hooks/useLiveSync';
 import type { AdminAttendanceReportResponse } from '../types/attendance.types';
 
@@ -35,7 +36,7 @@ export function DailyAttendanceOverview({ superAdmin = false, branchId }: {
           <table className="w-full whitespace-nowrap text-left text-xs">
             <thead className="bg-slate-50 text-slate-600">
               <tr>
-                {['Employee', 'Date', 'Morning In', 'Afternoon In', 'Afternoon Out', 'Evening Out', 'Working Hours', 'Late Minutes', 'Status'].map((label) => (
+                {['Employee', 'Date', 'Morning In', 'Afternoon In', 'Afternoon Out', 'Evening Out', 'Working Hours', 'Late Duration', 'Status'].map((label) => (
                   <th key={label} scope="col" className="px-3 py-2">{label}</th>
                 ))}
               </tr>
@@ -50,7 +51,7 @@ export function DailyAttendanceOverview({ superAdmin = false, branchId }: {
                   <td className="px-3 py-2">{row.afternoonClockOut || '—'}</td>
                   <td className="px-3 py-2">{row.logoutTime || '—'}</td>
                   <td className="px-3 py-2">{row.workingHoursText || '—'}</td>
-                  <td className="px-3 py-2">{row.lateMinutes}</td>
+                  <td className="px-3 py-2">{formatLateDuration(row.lateMinutes)}</td>
                   <td className="px-3 py-2"><StatusBadge status={row.status} /></td>
                 </tr>
               ))}
