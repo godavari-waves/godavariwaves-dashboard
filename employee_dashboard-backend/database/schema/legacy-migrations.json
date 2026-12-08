@@ -23,5 +23,6 @@
   "20261123000025-create-settings.js",
   "20261124000001-safe-additive-ems-integration.js",
   "20261204000001-super-admin-branch-security.js",
-  "20261204000002-attendance-afternoon-punches.js"
+  "20261204000002-attendance-afternoon-punches.js",
+  "20261205000001-attendance-session-durations.js"
 ]

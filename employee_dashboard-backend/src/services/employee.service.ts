@@ -139,6 +139,14 @@ export class EmployeeService {
     return designation.id;
   }
 
+  private async assertDepartmentBranch(departmentId: number, branchId?: number | null) {
+    const department = await Department.findByPk(departmentId);
+    if (!department) throw new AppError('Selected department not found.', 404);
+    if (branchId != null && Number(department.branch_id) !== Number(branchId)) {
+      throw new AppError('Select a department from the employee’s branch.', 403);
+    }
+  }
+
   public async getMetadata(branchId?: number | null) {
     const deptWhere: Record<string, unknown> = { status: 'Active' };
     const desigWhere: Record<string, unknown> = { status: 'Active' };
@@ -337,6 +345,7 @@ export class EmployeeService {
       resolvedDeptId = dept.id;
     }
 
+    if (resolvedDeptId != null) await this.assertDepartmentBranch(resolvedDeptId, creatorCtx.branchId);
     const resolvedDesigId = await this.resolveDesignationId(resolvedDeptId, dto);
 
     let role: Role | null = null;
@@ -571,6 +580,9 @@ export class EmployeeService {
       emp.department_id = dept.id;
     }
 
+    if (emp.department_id != null && Number(emp.department_id) !== Number(oldSnapshot.department_id)) {
+      await this.assertDepartmentBranch(emp.department_id, emp.branch_id);
+    }
     if (updates.designation_id !== undefined || updates.designation_title?.trim()) {
       emp.designation_id = await this.resolveDesignationId(emp.department_id, updates);
     } else if (emp.department_id !== oldSnapshot.department_id) {
