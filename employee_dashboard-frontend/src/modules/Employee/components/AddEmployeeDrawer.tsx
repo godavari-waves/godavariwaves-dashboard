@@ -13,12 +13,11 @@ import {
   Sparkles,
 } from 'lucide-react';
 import {
-  DEPARTMENTS,
   ROLES,
   EMPLOYMENT_TYPES,
   GENDERS,
 } from '../constants/employee.constants';
-import designationService from '../services/designation.service';
+import { useEmployeeDesignations } from '../hooks/useEmployeeDesignations';
 import { Employee, DepartmentType, RoleType, EmploymentType, GenderType } from '../types/employee.types';
 import {
   generateCompanyEmail,
@@ -94,14 +93,17 @@ export const AddEmployeeDrawer: React.FC<AddEmployeeDrawerProps> = ({
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Dynamic designations based on selected department from designationService
-  const [designationsByDept, setDesignationsByDept] = useState(() => designationService.getDesignations());
+  const { departments, options, departmentId, loading, error } = useEmployeeDesignations(isOpen, department);
+  const selectedDesignation = options.find((option) => option.title === designation);
+  const selectedTitle = selectedDesignation?.title || options[0]?.title || '';
+  const designationId = selectedDesignation?.id ?? options[0]?.id;
 
   useEffect(() => {
-    return designationService.subscribe(setDesignationsByDept);
-  }, []);
-
-  const designationsList = designationsByDept[department] || [];
+    if (isOpen && departments.length && !departments.includes(department)) {
+      setDepartment(departments[0] as DepartmentType);
+      setDesignation('');
+    }
+  }, [isOpen, departments, department]);
 
   // Reset / initialize ONLY when drawer opens (not when existingEmployees polls in background)
   const wasOpenRef = useRef(false);
@@ -122,11 +124,8 @@ export const AddEmployeeDrawer: React.FC<AddEmployeeDrawerProps> = ({
       if (profilePictureInputRef.current) {
         profilePictureInputRef.current.value = '';
       }
-      const initialDepts = Object.keys(designationsByDept);
-      const defaultDept = (initialDepts.includes('Software Development') ? 'Software Development' : initialDepts[0] || 'Software Development') as DepartmentType;
-      setDepartment(defaultDept);
-      const initialRoles = designationsByDept[defaultDept] || [];
-      setDesignation(initialRoles[0] || '');
+      setDepartment('Software Development');
+      setDesignation('');
       setReportingManagerId('Admin');
       setEmploymentType('Full-time');
       setJoiningDate(new Date().toISOString().split('T')[0]);
@@ -141,15 +140,12 @@ export const AddEmployeeDrawer: React.FC<AddEmployeeDrawerProps> = ({
       setIsSubmitting(false);
     }
     wasOpenRef.current = isOpen;
-  }, [isOpen, existingEmployees, designationsByDept]);
+  }, [isOpen, existingEmployees]);
 
   // Update designation default when department changes
   const handleDepartmentChange = (newDept: DepartmentType) => {
     setDepartment(newDept);
-    const newDesignations = designationsByDept[newDept] || [];
-    if (newDesignations.length > 0) {
-      setDesignation(newDesignations[0]);
-    }
+    setDesignation('');
   };
 
   // Auto-generate company email when first name or last name changes (unless user manually edited it)
@@ -211,7 +207,7 @@ export const AddEmployeeDrawer: React.FC<AddEmployeeDrawerProps> = ({
   const personalEmailError = validatePersonalEmail(personalEmail, existingEmployees);
   const employeeIdError = validateEmployeeId(employeeId, existingEmployees);
   const departmentError = !department ? 'Department is required.' : null;
-  const designationError = !designation ? 'Designation is required.' : null;
+  const designationError = !selectedTitle ? (error || 'Designation is required.') : null;
   const companyEmailError = validateCompanyEmail(companyEmail, existingEmployees);
   const passwordError = validatePassword(password);
   const confirmPasswordError = validateConfirmPassword(password, confirmPassword);
@@ -276,7 +272,9 @@ export const AddEmployeeDrawer: React.FC<AddEmployeeDrawerProps> = ({
         address: address.trim(),
         photoUrl: photoUrl || undefined,
         department,
-        designation,
+        designation: selectedTitle,
+        departmentId,
+        designationId,
         reportingManagerId: 'Admin',
         reportingManagerName: loggedInAdminName,
         employmentType,
@@ -582,7 +580,7 @@ export const AddEmployeeDrawer: React.FC<AddEmployeeDrawerProps> = ({
                   onChange={(e) => handleDepartmentChange(e.target.value as DepartmentType)}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 >
-                  {Array.from(new Set([...Object.keys(designationsByDept), ...DEPARTMENTS])).map((dept) => (
+                  {departments.map((dept) => (
                     <option key={dept} value={dept}>
                       {dept}
                     </option>
@@ -595,12 +593,16 @@ export const AddEmployeeDrawer: React.FC<AddEmployeeDrawerProps> = ({
                   Designation <span className="text-rose-500">*</span>
                 </label>
                 <select
-                  value={designation}
+                  value={selectedTitle}
+                  disabled={!options.length}
                   required
                   onChange={(e) => setDesignation(e.target.value)}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 >
-                  {designationsList.map((d) => (
+                  {!options.length && (
+                    <option value="">{error || (loading ? 'Loading designations?' : 'No designations available')}</option>
+                  )}
+                  {options.map(({ title: d }) => (
                     <option key={d} value={d}>
                       {d}
                     </option>

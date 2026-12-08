@@ -442,11 +442,16 @@ export class DepartmentService {
   // ---- Designations CRUD ----
   public async listDesignations(departmentId?: number, branchId?: number | null) {
     const where: Record<string, unknown> = { status: 'Active' };
-    if (departmentId) where.department_id = departmentId;
-    if (branchId) where.branch_id = branchId;
+    if (departmentId !== undefined) where.department_id = departmentId;
     return Designation.findAll({
       where,
-      include: [{ model: Department, as: 'department', attributes: ['id', 'name', 'code'] }],
+      include: [{
+        model: Department,
+        as: 'department',
+        attributes: ['id', 'name', 'code'],
+        required: true,
+        where: branchId ? { branch_id: branchId } : undefined,
+      }],
       order: [['department_id', 'ASC'], ['title', 'ASC']],
     });
   }
@@ -456,21 +461,21 @@ export class DepartmentService {
     dto: { title: string; department_id?: number | null; level?: string; description?: string; branch_id?: number | null },
     branchIdScope?: number | null
   ) {
-    if (!dto.title?.trim()) throw new AppError('Designation title is required.', 400);
-    let resolvedBranchId = branchIdScope ?? dto.branch_id ?? null;
-    if (dto.department_id) {
-      const parentDept = await Department.findByPk(dto.department_id);
-      if (!parentDept) throw new AppError('Selected department not found.', 404);
-      if (branchIdScope && Number(parentDept.branch_id) !== Number(branchIdScope)) {
-        throw new AppError('Forbidden: Cannot add designations to a department in another branch.', 403);
-      }
-      if (!resolvedBranchId) resolvedBranchId = parentDept.branch_id ?? null;
+    if (typeof dto.title !== 'string' || !dto.title.trim()) throw new AppError('Designation title is required.', 400);
+    if (!Number.isSafeInteger(dto.department_id) || !dto.department_id || dto.department_id < 1) {
+      throw new AppError('A valid department ID is required.', 400);
+    }
+    const department = await Department.findByPk(dto.department_id);
+    if (!department) throw new AppError('Selected department not found.', 404);
+    const resolvedBranchId = department.branch_id ?? null;
+    if (branchIdScope != null && resolvedBranchId !== branchIdScope) {
+      throw new AppError('Forbidden: Cannot add designations to a department in another branch.', 403);
     }
 
     const existing = await Designation.findOne({
       where: {
         title: dto.title.trim(),
-        department_id: dto.department_id ?? null,
+        department_id: dto.department_id,
         branch_id: resolvedBranchId,
         status: 'Active',
       },
@@ -483,7 +488,7 @@ export class DepartmentService {
       branch_id: resolvedBranchId,
       created_by_user_id: adminUserId,
       title: dto.title.trim(),
-      department_id: dto.department_id ?? null,
+      department_id: dto.department_id,
       level: dto.level || null,
       description: dto.description || null,
       status: 'Active',
@@ -519,21 +524,49 @@ export class DepartmentService {
     if (branchIdScope && Number(designation.branch_id) !== Number(branchIdScope)) {
       throw new AppError('Forbidden: Cannot modify designations from another branch.', 403);
     }
-    if (dto.department_id != null && Number(dto.department_id) !== Number(designation.department_id)) {
-      const department = await Department.findByPk(dto.department_id);
-      if (!department) throw new AppError('Selected department not found.', 404);
-      if (branchIdScope && Number(department.branch_id) !== Number(branchIdScope)) {
-        throw new AppError('Forbidden: Cannot move a designation to another branch.', 403);
-      }
+    if (dto.department_id !== undefined &&
+        (!Number.isSafeInteger(dto.department_id) || !dto.department_id || dto.department_id < 1)) {
+      throw new AppError('A valid department ID is required.', 400);
+    }
+    if (dto.title !== undefined && (typeof dto.title !== 'string' || !dto.title.trim())) {
+      throw new AppError('Designation title is required.', 400);
     }
 
     const oldTitle = designation.title;
-    if (dto.title !== undefined) designation.title = dto.title.trim();
-    if (dto.department_id !== undefined) designation.department_id = dto.department_id;
-    if (dto.level !== undefined) designation.level = dto.level;
-    if (dto.description !== undefined) designation.description = dto.description;
-    if (dto.status !== undefined) designation.status = dto.status;
-    await designation.save();
+    const oldDepartmentId = designation.department_id;
+    const department = await Department.findByPk(dto.department_id ?? oldDepartmentId);
+    if (!department) throw new AppError('Selected department not found.', 404);
+    if ((department.branch_id ?? null) !== (designation.branch_id ?? null)) {
+      throw new AppError('Forbidden: Cannot move a designation to another branch.', 403);
+    }
+
+    const title = dto.title?.trim() ?? oldTitle;
+    await sequelize.transaction(async (transaction) => {
+      const duplicate = await Designation.findOne({
+        where: { id: { [Op.ne]: id }, title, department_id: department.id, status: 'Active' },
+        transaction,
+      });
+      if (duplicate && (title !== oldTitle || department.id !== oldDepartmentId || dto.status === 'Active')) {
+        throw new AppError('This designation already exists in the selected department.', 409);
+      }
+
+      if (department.id !== oldDepartmentId) {
+        const [employee, rule] = await Promise.all([
+          Employee.findOne({ where: { designation_id: id }, transaction }),
+          TeamLeaveRule.findOne({ where: { designation_id: id }, transaction }),
+        ]);
+        if (employee || rule) {
+          throw new AppError('Reassign employees and leave rules before moving this designation.', 409);
+        }
+      }
+
+      designation.title = title;
+      designation.department_id = department.id;
+      if (dto.level !== undefined) designation.level = dto.level;
+      if (dto.description !== undefined) designation.description = dto.description;
+      if (dto.status !== undefined) designation.status = dto.status;
+      await designation.save({ transaction });
+    });
 
     await auditLogService.log({
       userId: adminUserId,
@@ -543,8 +576,8 @@ export class DepartmentService {
       module: 'Designations',
       affectedRecord: designation.title,
       branchId: designation.branch_id ?? null,
-      oldValues: { title: oldTitle },
-      newValues: { title: designation.title },
+      oldValues: { title: oldTitle, department_id: oldDepartmentId },
+      newValues: { title: designation.title, department_id: designation.department_id },
     });
 
     emitHrmsSync('department', 'DESIGNATION_UPDATED', {
@@ -590,8 +623,8 @@ export class DepartmentService {
         if (!replacement) {
           throw new AppError('Replacement designation not found.', 404);
         }
-        if (branchIdScope && Number(replacement.branch_id) !== Number(branchIdScope)) {
-          throw new AppError('Forbidden: Cannot reassign employees to a designation in another branch.', 403);
+        if (replacement.department_id !== deptId || replacement.status !== 'Active') {
+          throw new AppError('Select an active replacement designation in the same department.', 400);
         }
 
         await Employee.update(

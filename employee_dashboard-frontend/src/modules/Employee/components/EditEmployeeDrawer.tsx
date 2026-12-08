@@ -1,12 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Edit2, Building, ShieldCheck, CheckCircle2 } from 'lucide-react';
 import {
-  DEPARTMENTS,
   ROLES,
   EMPLOYMENT_TYPES,
   GENDERS,
 } from '../constants/employee.constants';
-import designationService from '../services/designation.service';
+import { useEmployeeDesignations } from '../hooks/useEmployeeDesignations';
 import { Employee, DepartmentType, RoleType, EmploymentType, GenderType, EmployeeStatusType } from '../types/employee.types';
 import {
   validateCompanyEmail,
@@ -69,11 +68,7 @@ export const EditEmployeeDrawer: React.FC<EditEmployeeDrawerProps> = ({
     setAddress(employee.address || '');
     setCompanyEmail(employee.companyEmail || '');
 
-    setDepartment(
-      (DEPARTMENTS.includes(employee.department as DepartmentType)
-        ? employee.department
-        : 'Software Development') as DepartmentType
-    );
+    setDepartment(employee.department as DepartmentType);
     setDesignation(employee.designation || '');
     setReportingManagerId(employee.reportingManagerId ? 'Admin' : '');
     setEmploymentType(employee.employmentType || 'Full-time');
@@ -90,21 +85,14 @@ export const EditEmployeeDrawer: React.FC<EditEmployeeDrawerProps> = ({
     setIsSubmitting(false);
   }, [employee, isOpen]);
 
-  // Dynamic designations from designationService
-  const [designationsByDept, setDesignationsByDept] = useState(() => designationService.getDesignations());
-
-  useEffect(() => {
-    return designationService.subscribe(setDesignationsByDept);
-  }, []);
-
-  const designationsList = designationsByDept[department] || [];
+  const { departments, options, departmentId, loading, error } = useEmployeeDesignations(isOpen, department);
+  const selectedDesignation = options.find((option) => option.title === designation);
+  const selectedTitle = selectedDesignation?.title || (designation ? '' : options[0]?.title || '');
+  const designationId = selectedTitle ? options.find((option) => option.title === selectedTitle)?.id : undefined;
 
   const handleDepartmentChange = (newDept: DepartmentType) => {
     setDepartment(newDept);
-    const list = designationsByDept[newDept] || [];
-    if (list.length > 0) {
-      setDesignation(list[0]);
-    }
+    setDesignation('');
   };
 
   const markTouched = (field: string) => {
@@ -117,7 +105,7 @@ export const EditEmployeeDrawer: React.FC<EditEmployeeDrawerProps> = ({
   const personalEmailError = validatePersonalEmail(personalEmail, existingEmployees, employee?.id);
   const companyEmailError = validateCompanyEmail(companyEmail, existingEmployees, employee?.id);
   const departmentError = !department ? 'Department is required.' : null;
-  const designationError = !designation ? 'Designation is required.' : null;
+  const designationError = !selectedTitle ? (error || 'Designation is required.') : null;
 
   const isFormValid =
     !firstNameError &&
@@ -159,7 +147,9 @@ export const EditEmployeeDrawer: React.FC<EditEmployeeDrawerProps> = ({
         address: address.trim(),
         companyEmail: companyEmail.trim().toLowerCase(),
         department,
-        designation,
+        designation: selectedTitle,
+        departmentId,
+        designationId,
         reportingManagerId: reportingManagerId === 'Admin' ? 'Admin' : undefined,
         reportingManagerName: reportingManagerId === 'Admin' ? 'Admin' : undefined,
         employmentType,
@@ -405,7 +395,8 @@ export const EditEmployeeDrawer: React.FC<EditEmployeeDrawerProps> = ({
                   onChange={(e) => handleDepartmentChange(e.target.value as DepartmentType)}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 >
-                  {DEPARTMENTS.map((dept) => (
+                  {!departments.includes(department) && <option value={department} disabled>{department}</option>}
+                  {departments.map((dept) => (
                     <option key={dept} value={dept}>
                       {dept}
                     </option>
@@ -416,12 +407,17 @@ export const EditEmployeeDrawer: React.FC<EditEmployeeDrawerProps> = ({
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Designation</label>
                 <select
-                  value={designation}
+                  value={selectedTitle}
+                  disabled={!options.length}
                   required
                   onChange={(e) => setDesignation(e.target.value)}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 >
-                  {designationsList.map((d) => (
+                  {!options.length && (
+                    <option value="">{error || (loading ? 'Loading designations?' : 'No designations available')}</option>
+                  )}
+                  {options.length > 0 && !selectedTitle && <option value="" disabled>Select a designation</option>}
+                  {options.map(({ title: d }) => (
                     <option key={d} value={d}>
                       {d}
                     </option>

@@ -109,7 +109,11 @@ export class DepartmentController {
 
   public async listDesignations(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const deptId = req.query.departmentId ? Number(req.query.departmentId) : undefined;
+      const rawDepartmentId = req.query.departmentId;
+      const deptId = typeof rawDepartmentId === 'string' ? Number(rawDepartmentId) : undefined;
+      if (rawDepartmentId !== undefined && (!deptId || !Number.isSafeInteger(deptId) || deptId < 1)) {
+        throw new AppError('A valid department ID is required.', 400);
+      }
       const scope = getBranchScope(req.user, req.query.branchId as string | undefined);
       const data = await departmentService.listDesignations(deptId, scope.branchId);
       sendSuccess(res, data, 'Designations retrieved');

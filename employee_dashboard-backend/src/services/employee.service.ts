@@ -120,6 +120,25 @@ export class EmployeeService {
     };
   }
 
+  private async resolveDesignationId(
+    departmentId: number | null | undefined,
+    selection: { designation_id?: number | null; designation_title?: string }
+  ): Promise<number | null> {
+    const title = selection.designation_title?.trim();
+    if (selection.designation_id === null || (selection.designation_id === undefined && !title)) return null;
+    if (!departmentId) throw new AppError('Select a department before choosing a designation.', 400);
+
+    const designation = await Designation.findOne({
+      where: {
+        department_id: departmentId,
+        status: 'Active',
+        ...(selection.designation_id !== undefined ? { id: selection.designation_id } : { title }),
+      },
+    });
+    if (!designation) throw new AppError('Select an active designation in the selected department.', 400);
+    return designation.id;
+  }
+
   public async getMetadata(branchId?: number | null) {
     const deptWhere: Record<string, unknown> = { status: 'Active' };
     const desigWhere: Record<string, unknown> = { status: 'Active' };
@@ -318,24 +337,7 @@ export class EmployeeService {
       resolvedDeptId = dept.id;
     }
 
-    // Resolve Designation by ID or exact title (within branch & department if provided)
-    let resolvedDesigId = dto.designation_id ?? null;
-    if (!resolvedDesigId && dto.designation_title?.trim()) {
-      const desigWhere: Record<string, unknown> = { title: dto.designation_title.trim() };
-      if (resolvedDeptId) desigWhere.department_id = resolvedDeptId;
-      if (creatorCtx.branchId) desigWhere.branch_id = creatorCtx.branchId;
-      let desig = await Designation.findOne({ where: desigWhere });
-      if (!desig && resolvedDeptId) {
-        desig = await Designation.findOne({ where: { title: dto.designation_title.trim(), department_id: resolvedDeptId } });
-      }
-      if (!desig) {
-        desig = await Designation.findOne({ where: { title: dto.designation_title.trim() } });
-      }
-      if (!desig) {
-        throw new AppError(`Designation "${dto.designation_title}" does not exist.`, 400);
-      }
-      resolvedDesigId = desig.id;
-    }
+    const resolvedDesigId = await this.resolveDesignationId(resolvedDeptId, dto);
 
     let role: Role | null = null;
     if (dto.role_id) {
@@ -569,20 +571,10 @@ export class EmployeeService {
       emp.department_id = dept.id;
     }
 
-    if (updates.designation_id !== undefined) {
-      emp.designation_id = updates.designation_id;
-    } else if (updates.designation_title?.trim()) {
-      const desigWhere: Record<string, unknown> = { title: updates.designation_title.trim() };
-      if (emp.department_id) desigWhere.department_id = emp.department_id;
-      if (emp.branch_id) desigWhere.branch_id = emp.branch_id;
-      let desig = await Designation.findOne({ where: desigWhere });
-      if (!desig && emp.department_id) {
-        desig = await Designation.findOne({ where: { title: updates.designation_title.trim() } });
-      }
-      if (!desig) {
-        throw new AppError(`Designation "${updates.designation_title}" does not exist.`, 400);
-      }
-      emp.designation_id = desig.id;
+    if (updates.designation_id !== undefined || updates.designation_title?.trim()) {
+      emp.designation_id = await this.resolveDesignationId(emp.department_id, updates);
+    } else if (emp.department_id !== oldSnapshot.department_id) {
+      emp.designation_id = null;
     }
 
     if (updates.personal_email !== undefined) {

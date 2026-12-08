@@ -58,7 +58,9 @@ export interface Employee {
 
   // Company Information
   department: DepartmentType | string;
+  departmentId?: number;
   designation: string;
+  designationId?: number;
   reportingManagerId?: string;
   reportingManagerName?: string;
   employmentType: EmploymentType;

@@ -80,8 +80,8 @@ export const initAllModels = (db: Sequelize = sequelize) => {
   User.hasOne(Employee, { foreignKey: 'user_id', as: 'employee' });
   Employee.belongsTo(User, { foreignKey: 'user_id', as: 'user' });
 
-  Department.hasMany(Designation, { foreignKey: 'department_id', as: 'designations' });
-  Designation.belongsTo(Department, { foreignKey: 'department_id', as: 'department' });
+  Department.hasMany(Designation, { foreignKey: 'department_id', as: 'designations', onDelete: 'RESTRICT' });
+  Designation.belongsTo(Department, { foreignKey: 'department_id', as: 'department', onDelete: 'RESTRICT' });
 
   Department.hasMany(Employee, { foreignKey: 'department_id', as: 'employees' });
   Employee.belongsTo(Department, { foreignKey: 'department_id', as: 'department' });
