@@ -5,7 +5,7 @@ export interface DesignationAttributes {
   branch_id?: number | null;
   created_by_user_id?: number | null;
   title: string;
-  department_id?: number | null;
+  department_id: number;
   level?: string | null;
   description?: string | null;
   status: 'Active' | 'Inactive';
@@ -15,7 +15,7 @@ export interface DesignationAttributes {
 
 export type DesignationCreationAttributes = Optional<
   DesignationAttributes,
-  'id' | 'branch_id' | 'created_by_user_id' | 'department_id' | 'level' | 'description' | 'status'
+  'id' | 'branch_id' | 'created_by_user_id' | 'level' | 'description' | 'status'
 >;
 
 export class Designation
@@ -26,7 +26,7 @@ export class Designation
   public branch_id?: number | null;
   public created_by_user_id?: number | null;
   public title!: string;
-  public department_id?: number | null;
+  public department_id!: number;
   public level?: string | null;
   public description?: string | null;
   public status!: 'Active' | 'Inactive';
@@ -40,7 +40,7 @@ export class Designation
         branch_id: { type: DataTypes.INTEGER, allowNull: true },
         created_by_user_id: { type: DataTypes.INTEGER, allowNull: true },
         title: { type: DataTypes.STRING(100), allowNull: false },
-        department_id: { type: DataTypes.INTEGER, allowNull: true },
+        department_id: { type: DataTypes.INTEGER, allowNull: false },
         level: { type: DataTypes.STRING(50), allowNull: true },
         description: { type: DataTypes.STRING(255), allowNull: true },
         status: { type: DataTypes.ENUM('Active', 'Inactive'), allowNull: false, defaultValue: 'Active' },

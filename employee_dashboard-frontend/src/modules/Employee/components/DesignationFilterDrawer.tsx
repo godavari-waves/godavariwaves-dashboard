@@ -14,7 +14,6 @@ import {
   CheckCircle2,
   AlertCircle,
 } from 'lucide-react';
-import { DEPARTMENTS } from '../constants/employee.constants';
 import { DepartmentType, Employee } from '../types/employee.types';
 import designationService from '../services/designation.service';
 
@@ -46,6 +45,7 @@ export const DesignationFilterDrawer: React.FC<DesignationFilterDrawerProps> = (
     department: DepartmentType;
     oldTitle: string;
     currentTitle: string;
+    destination: DepartmentType;
     error?: string;
   } | null>(null);
 
@@ -75,7 +75,7 @@ export const DesignationFilterDrawer: React.FC<DesignationFilterDrawerProps> = (
 
   // Filtered designations based on search query
   const filteredDepartments = useMemo(() => {
-    return DEPARTMENTS.map((dept) => {
+    return designationService.getDepartmentNames().map((dept) => {
       const allRoles = designationsByDept[dept] || [];
       const matchingRoles = searchQuery.trim()
         ? allRoles.filter((r) => r.toLowerCase().includes(searchQuery.toLowerCase().trim()))
@@ -92,7 +92,7 @@ export const DesignationFilterDrawer: React.FC<DesignationFilterDrawerProps> = (
 
   // Handle Add Designation
   const handleOpenAddModal = (dept?: DepartmentType) => {
-    setAddDept(dept || 'Software Development');
+    setAddDept(dept || designationService.getDepartmentNames()[0] || 'Software Development');
     setNewTitle('');
     setAddError('');
     setIsAddModalOpen(true);
@@ -129,6 +129,7 @@ export const DesignationFilterDrawer: React.FC<DesignationFilterDrawerProps> = (
       department: dept,
       oldTitle: title,
       currentTitle: title,
+      destination: dept,
     });
   };
 
@@ -142,7 +143,7 @@ export const DesignationFilterDrawer: React.FC<DesignationFilterDrawerProps> = (
       return;
     }
 
-    if (trimmed === editingTarget.oldTitle) {
+    if (trimmed === editingTarget.oldTitle && editingTarget.destination === editingTarget.department) {
       setEditingTarget(null);
       return;
     }
@@ -150,7 +151,8 @@ export const DesignationFilterDrawer: React.FC<DesignationFilterDrawerProps> = (
     const res = await designationService.updateDesignationOnBackend(
       editingTarget.department,
       editingTarget.oldTitle,
-      trimmed
+      trimmed,
+      editingTarget.destination
     );
 
     if (!res.success) {
@@ -161,7 +163,7 @@ export const DesignationFilterDrawer: React.FC<DesignationFilterDrawerProps> = (
     onAddToast?.(
       'success',
       'Designation Updated',
-      `Renamed "${editingTarget.oldTitle}" to "${trimmed}".${
+      `Saved "${trimmed}" under ${editingTarget.destination}.${
         res.affectedCount && res.affectedCount > 0
           ? ` Updated ${res.affectedCount} employee profile(s).`
           : ''
@@ -339,7 +341,7 @@ export const DesignationFilterDrawer: React.FC<DesignationFilterDrawerProps> = (
                                   type="button"
                                   onClick={handleSaveEdit}
                                   className="p-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-sm transition"
-                                  title="Save Title"
+                                  title="Save Designation"
                                 >
                                   <Check className="w-4 h-4" />
                                 </button>
@@ -352,6 +354,20 @@ export const DesignationFilterDrawer: React.FC<DesignationFilterDrawerProps> = (
                                   <X className="w-4 h-4" />
                                 </button>
                               </div>
+                              <select
+                                aria-label="Designation department"
+                                value={editingTarget.destination}
+                                onChange={(e) => setEditingTarget({
+                                  ...editingTarget,
+                                  destination: e.target.value as DepartmentType,
+                                  error: undefined,
+                                })}
+                                className="w-full rounded-lg border border-blue-300 bg-white px-3 py-1.5 text-xs"
+                              >
+                                {designationService.getDepartmentNames().map((dept) => (
+                                  <option key={dept} value={dept}>{dept}</option>
+                                ))}
+                              </select>
                               {editingTarget.error && (
                                 <p className="text-[11px] font-semibold text-rose-600 flex items-center gap-1">
                                   <AlertCircle className="w-3 h-3" />
@@ -492,7 +508,7 @@ export const DesignationFilterDrawer: React.FC<DesignationFilterDrawerProps> = (
                   onChange={(e) => setAddDept(e.target.value as DepartmentType)}
                   className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
                 >
-                  {DEPARTMENTS.map((dept) => (
+                  {designationService.getDepartmentNames().map((dept) => (
                     <option key={dept} value={dept}>
                       {dept}
                     </option>

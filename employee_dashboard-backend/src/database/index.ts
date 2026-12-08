@@ -1,4 +1,4 @@
-import { Op } from 'sequelize';
+import { Op, QueryTypes } from 'sequelize';
 import sequelize from '../config/db.config';
 import envConfig from '../config/env.config';
 import {
@@ -458,16 +458,29 @@ export const seedDefaultData = async (): Promise<void> => {
   void EmployeeTransfer;
 };
 
-/**
- * Connects to the existing MySQL 8 database without creating/dropping/resetting databases.
- * Models are initialized and verified cleanly; schema changes should be run via safe additive migrations.
- */
+const verifyModelColumns = async (): Promise<void> => {
+  const columns = await sequelize.query<{ tableName: string; columnName: string }>(
+    `SELECT TABLE_NAME AS tableName, COLUMN_NAME AS columnName
+     FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()`,
+    { type: QueryTypes.SELECT }
+  );
+  const available = new Set(columns.map(({ tableName, columnName }) => `${tableName}.${columnName}`));
+  const missing = Object.values(sequelize.models).flatMap((model) =>
+    Object.entries(model.getAttributes())
+      .map(([name, attribute]) => `${model.getTableName()}.${attribute.field || name}`)
+      .filter((column) => !available.has(column))
+  );
+  if (missing.length) throw new Error(`Missing database columns for Sequelize models: ${missing.join(', ')}`);
+};
+
+/** Connect and verify the migrated schema before initializing reference records. */
 export const initializeDatabase = async (): Promise<void> => {
   initAllModels(sequelize);
   await sequelize.authenticate();
   logger.info(
     `Connected to existing MySQL 8 database: ${envConfig.db.name} (${envConfig.db.host}:${envConfig.db.port})`
   );
+  // Apply only safe, additive compatibility migrations before validating the model schema.
   // Safe sync: alter:false, force:false — only creates missing tables, never drops or alters existing data
   await sequelize.sync({ alter: false, force: false });
   // Safe additive column migration for attendance.late_duration
@@ -584,9 +597,14 @@ export const initializeDatabase = async (): Promise<void> => {
     logger.warn('Could not update branch-aware holiday unique indexes:', err);
   }
 
+  const { assertMigrationsCurrent } = require('../../database/migrate.js') as {
+    assertMigrationsCurrent: (db: typeof sequelize) => Promise<void>;
+  };
+  await assertMigrationsCurrent(sequelize);
+  await verifyModelColumns();
   logger.info('Sequelize models verified against MySQL 8.');
   await seedDefaultData();
   logger.info('Default reference records verified without overwriting existing data.');
 };
 
-export default { initializeDatabase, seedDefaultData, sequelize };
+export default { initialize

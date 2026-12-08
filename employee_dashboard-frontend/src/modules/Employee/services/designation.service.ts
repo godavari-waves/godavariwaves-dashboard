@@ -33,7 +33,7 @@ class DesignationService {
 
   private backendRecords: BackendDesignationRecord[] = [];
   private departmentIdMap: Partial<Record<DepartmentType, number>> = {};
-  private syncedFromServer = false;
+  private syncRequest = 0;
   private listeners: Set<Listener> = new Set();
 
   constructor() {
@@ -93,17 +93,20 @@ class DesignationService {
   }
 
   /**
-   * Synchronize all designations directly from MySQL (/departments/designations).
+   * Synchronize all designations directly from MySQL.
    * DB is the single source of truth — deleted rows never return from cache.
    */
   public async syncFromBackend(): Promise<Record<DepartmentType, string[]>> {
     if (!getStoredToken()) return this.getDesignations();
 
+    const request = ++this.syncRequest;
     try {
       const [apiDepts, apiDesignations] = await Promise.all([
-        hrmsApi.listDepartments().catch(() => []),
+        hrmsApi.listDepartments(),
         hrmsApi.listDesignations(),
       ]);
+
+      if (request !== this.syncRequest) return this.getDesignations();
 
       const deptIdToName = new Map<number, DepartmentType>();
       if (Array.isArray(apiDepts)) {
@@ -128,12 +131,9 @@ class DesignationService {
           const title = String(row.title || '').trim();
           if (!title) return;
 
-          const deptId = row.department_id ? Number(row.department_id) : null;
-          const deptName = (
-            row.department?.name ||
-            (deptId ? deptIdToName.get(deptId) : undefined) ||
-            'Software Development'
-          ) as DepartmentType;
+          const deptId = Number(row.department_id);
+          const deptName = deptIdToName.get(deptId);
+          if (!deptName) return;
 
           if (!matrix[deptName]) {
             matrix[deptName] = [];
@@ -153,7 +153,6 @@ class DesignationService {
 
         this.designations = matrix;
         this.backendRecords = records;
-        this.syncedFromServer = true;
         this.saveToStorage();
       }
     } catch (err) {
@@ -165,9 +164,16 @@ class DesignationService {
 
   private findRecord(department: DepartmentType, title: string): BackendDesignationRecord | undefined {
     const clean = title.trim().toLowerCase();
+    const departmentId = this.departmentIdMap[department];
     return this.backendRecords.find(
-      (r) => r.department === department && r.title.trim().toLowerCase() === clean
+      (r) => r.departmentId === departmentId && r.title.trim().toLowerCase() === clean
     );
+  }
+
+  public getDepartmentNames(): DepartmentType[] {
+    return getStoredToken()
+      ? Object.keys(this.departmentIdMap) as DepartmentType[]
+      : DEPARTMENTS;
   }
 
   public getDesignations(): Record<DepartmentType, string[]> {
@@ -183,8 +189,8 @@ class DesignationService {
     return result as Record<DepartmentType, string[]>;
   }
 
-  public getByDepartment(department: DepartmentType): string[] {
-    return [...(this.designations[department] || [])];
+  public getByDepartment(department: string): string[] {
+    return [...(this.designations[department as DepartmentType] || [])];
   }
 
   public getAllDesignations(): string[] {
@@ -211,13 +217,13 @@ class DesignationService {
     }
 
     try {
-      if (!this.syncedFromServer || !this.departmentIdMap[department]) {
-        await this.syncFromBackend();
-      }
       const departmentId = this.departmentIdMap[department];
+      if (!departmentId) {
+        return { success: false, message: 'Select a department from the current branch.' };
+      }
       await hrmsApi.createDesignation({
         title: cleanTitle,
-        department_id: departmentId ?? null,
+        department_id: departmentId,
       });
       await this.syncFromBackend();
       window.dispatchEvent(
@@ -235,18 +241,31 @@ class DesignationService {
   public async updateDesignationOnBackend(
     department: DepartmentType,
     oldTitle: string,
-    newTitle: string
+    newTitle: string,
+    destination = department
   ): Promise<{ success: boolean; message?: string; affectedCount?: number }> {
     const cleanNewTitle = newTitle.trim();
     if (!cleanNewTitle) {
       return { success: false, message: 'Designation title cannot be empty.' };
     }
-    if (oldTitle === cleanNewTitle) {
+    if (oldTitle === cleanNewTitle && destination === department) {
       return { success: true, affectedCount: 0 };
     }
 
     if (!getStoredToken()) {
-      return this.updateDesignation(department, oldTitle, cleanNewTitle);
+      if (destination === department) return this.updateDesignation(department, oldTitle, cleanNewTitle);
+
+      const assigned = employeeService.getEmployees().some(
+        (employee) => employee.department === department && employee.designation === oldTitle
+      );
+      if (assigned) return { success: false, message: 'Reassign employees before moving this designation.' };
+
+      const result = this.addDesignation(destination, cleanNewTitle);
+      if (result.success) {
+        this.designations[department] = this.getByDepartment(department).filter((title) => title !== oldTitle);
+        this.saveToStorage();
+      }
+      return result;
     }
 
     try {
@@ -259,7 +278,11 @@ class DesignationService {
         return { success: false, message: `Designation "${oldTitle}" not found in database.` };
       }
 
-      await hrmsApi.updateDesignation(record.id, { title: cleanNewTitle });
+      const departmentId = this.departmentIdMap[destination];
+      if (!departmentId) {
+        return { success: false, message: 'Select a department from the current branch.' };
+      }
+      await hrmsApi.updateDesignation(record.id, { title: cleanNewTitle, department_id: departmentId });
       await Promise.all([this.syncFromBackend(), employeeService.syncFromBackend().catch(() => [])]);
       window.dispatchEvent(
         new CustomEvent('gw:hrms-sync', { detail: { module: 'department', action: 'DESIGNATION_UPDATED' } })
@@ -267,7 +290,7 @@ class DesignationService {
 
       const affectedCount = employeeService
         .getEmployees()
-        .filter((e) => e.department === department && e.designation === cleanNewTitle).length;
+        .filter((e) => e.department === destination && e.designation === cleanNewTitle).length;
       return { success: true, affectedCount };
     } catch (err) {
       return {

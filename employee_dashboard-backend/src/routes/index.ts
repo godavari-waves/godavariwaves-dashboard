@@ -4,6 +4,8 @@ import { logger } from '../utils/logger.util';
 import authRoutes from './auth.routes';
 import employeeRoutes from './employee.routes';
 import departmentRoutes from './department.routes';
+import departmentController from '../controllers/Department/department.controller';
+import authenticate from '../middlewares/auth.middleware';
 import roleRoutes from './role.routes';
 import attendanceRoutes from './attendance.routes';
 import attendanceCorrectionRoutes from './attendanceCorrection.routes';
@@ -48,6 +50,7 @@ router.get('/health', async (_req, res) => {
 router.use('/auth', authRoutes);
 router.use('/employees', employeeRoutes);
 router.use('/departments', departmentRoutes);
+router.get('/designations', authenticate, departmentController.listDesignations);
 router.use('/roles', roleRoutes);
 router.use('/attendance', attendanceRoutes);
 router.use('/attendance-corrections', attendanceCorrectionRoutes);
