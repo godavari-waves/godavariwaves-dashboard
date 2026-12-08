@@ -48,6 +48,7 @@ export interface AttendanceRow {
   logoutTime: string | null;
   workingMinutes: number;
   workingHoursText?: string;
+  workingTimerStartedAt?: string | null;
   lateMinutes: number;
   lateDuration?: string;
   status: AttendanceStatus;

@@ -4,7 +4,8 @@ import SuperAdminLayout from '../layout/SuperAdminLayout';
 import { LoadingSpinner, StatusBadge } from '../../../components/common/UI';
 import { useToast } from '../../../providers/ToastProvider';
 import { useLiveSync } from '../../../hooks/useLiveSync';
-import { formatLateDuration } from '../../../helpers/attendance.helper';
+import { formatLateDuration, formatReportWorkingHours } from '../../../helpers/attendance.helper';
+import { useWorkingHoursClock } from '../../Attendance/hooks/useWorkingHoursClock';
 import { extractApiError } from '../../../api/apiClient';
 import superAdminApi, { BranchItem } from '../../../services/superAdminApi.service';
 
@@ -15,6 +16,7 @@ export function SuperAdminAttendanceLeavesPage() {
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [onlyAdminLeaves, setOnlyAdminLeaves] = useState(true);
   const [attendanceRows, setAttendanceRows] = useState<any[]>([]);
+  const now = useWorkingHoursClock(attendanceRows.some((row) => row.workingTimerStartedAt));
   const [summary, setSummary] = useState<any>({});
   const [leaves, setLeaves] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -208,7 +210,7 @@ export function SuperAdminAttendanceLeavesPage() {
                       <td className="px-4 py-3 text-xs text-slate-700">{row.afternoonClockIn || '-'}</td>
                       <td className="px-4 py-3 text-xs text-slate-700">{row.afternoonClockOut || '-'}</td>
                       <td className="px-4 py-3 text-xs text-slate-700">{row.logoutTime || '-'}</td>
-                      <td className="px-4 py-3 text-xs text-slate-700">{row.workingHoursText || '-'}</td>
+                      <td className="px-4 py-3 text-xs text-slate-700">{formatReportWorkingHours(row, now)}</td>
                       <td className="px-4 py-3 text-xs text-slate-700">{formatLateDuration(row.lateMinutes ?? 0)}</td>
                       <td className="px-4 py-3 text-center"><StatusBadge status={row.status} /></td>
                     </tr>

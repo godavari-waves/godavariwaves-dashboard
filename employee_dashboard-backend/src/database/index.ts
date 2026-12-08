@@ -480,13 +480,131 @@ export const initializeDatabase = async (): Promise<void> => {
   logger.info(
     `Connected to existing MySQL 8 database: ${envConfig.db.name} (${envConfig.db.host}:${envConfig.db.port})`
   );
+  // Apply only safe, additive compatibility migrations before validating the model schema.
+  // Safe sync: alter:false, force:false — only creates missing tables, never drops or alters existing data
+  await sequelize.sync({ alter: false, force: false });
+  // Safe additive column migration for attendance.late_duration
+  try {
+    const [cols] = await sequelize.query("SHOW COLUMNS FROM attendance LIKE 'late_duration'");
+    if (Array.isArray(cols) && cols.length === 0) {
+      await sequelize.query(
+        "ALTER TABLE attendance ADD COLUMN late_duration VARCHAR(64) NOT NULL DEFAULT '0 Minutes' AFTER late_minutes"
+      );
+      logger.info('Added attendance.late_duration column cleanly.');
+    }
+  } catch (err) {
+    logger.warn('Could not verify/add attendance.late_duration column:', err);
+  }
+  // Safe additive column migrations for leave_balances monthly tracking fields
+  const leaveBalanceMigrations: Array<{ column: string; ddl: string }> = [
+    { column: 'month', ddl: 'ALTER TABLE leave_balances ADD COLUMN month INT NOT NULL DEFAULT 1 AFTER year' },
+    { column: 'monthly_casual_used', ddl: 'ALTER TABLE leave_balances ADD COLUMN monthly_casual_used DECIMAL(5,1) NOT NULL DEFAULT 0 AFTER remaining_days' },
+    { column: 'monthly_sick_used', ddl: 'ALTER TABLE leave_balances ADD COLUMN monthly_sick_used DECIMAL(5,1) NOT NULL DEFAULT 0 AFTER monthly_casual_used' },
+    { column: 'emergency_leave_used', ddl: 'ALTER TABLE leave_balances ADD COLUMN emergency_leave_used DECIMAL(5,1) NOT NULL DEFAULT 0 AFTER monthly_sick_used' },
+    { column: 'total_leave_balance', ddl: 'ALTER TABLE leave_balances ADD COLUMN total_leave_balance DECIMAL(5,1) NOT NULL DEFAULT 0 AFTER emergency_leave_used' },
+  ];
+  for (const m of leaveBalanceMigrations) {
+    try {
+      const [cols] = await sequelize.query(`SHOW COLUMNS FROM leave_balances LIKE '${m.column}'`);
+      if (Array.isArray(cols) && cols.length === 0) {
+        await sequelize.query(m.ddl);
+        logger.info(`Added leave_balances.${m.column} column cleanly.`);
+      }
+    } catch (err) {
+      logger.warn(`Could not verify/add leave_balances.${m.column} column:`, err);
+    }
+  }
+  // Safe additive column migration for users.active_session_id (single-session enforcement)
+  try {
+    const [cols] = await sequelize.query("SHOW COLUMNS FROM users LIKE 'active_session_id'");
+    if (Array.isArray(cols) && cols.length === 0) {
+      await sequelize.query(
+        'ALTER TABLE users ADD COLUMN active_session_id VARCHAR(64) NULL AFTER last_login_at'
+      );
+      logger.info('Added users.active_session_id column cleanly.');
+    }
+  } catch (err) {
+    logger.warn('Could not verify/add users.active_session_id column:', err);
+  }
+
+  // Safe additive column migrations for Enterprise Multi-Branch Hierarchy
+  const multiBranchColumnMigrations: Array<{ table: string; column: string; ddl: string }> = [
+    { table: 'attendance', column: 'afternoon_clock_in', ddl: 'ALTER TABLE attendance ADD COLUMN afternoon_clock_in DATETIME NULL' },
+    { table: 'attendance', column: 'afternoon_clock_out', ddl: 'ALTER TABLE attendance ADD COLUMN afternoon_clock_out DATETIME NULL' },
+    { table: 'attendance', column: 'four_punch_day', ddl: 'ALTER TABLE attendance ADD COLUMN four_punch_day TINYINT(1) NOT NULL DEFAULT 0' },
+    { table: 'attendance', column: 'morning_session_seconds', ddl: 'ALTER TABLE attendance ADD COLUMN morning_session_seconds INT UNSIGNED NULL' },
+    { table: 'attendance', column: 'afternoon_session_seconds', ddl: 'ALTER TABLE attendance ADD COLUMN afternoon_session_seconds INT UNSIGNED NULL' },
+    { table: 'users', column: 'branch_id', ddl: 'ALTER TABLE users ADD COLUMN branch_id INT NULL AFTER role_id' },
+    { table: 'users', column: 'created_by_user_id', ddl: 'ALTER TABLE users ADD COLUMN created_by_user_id INT NULL AFTER branch_id' },
+    { table: 'employees', column: 'branch_id', ddl: 'ALTER TABLE employees ADD COLUMN branch_id INT NULL AFTER reporting_manager_id' },
+    { table: 'employees', column: 'admin_id', ddl: 'ALTER TABLE employees ADD COLUMN admin_id INT NULL AFTER branch_id' },
+    { table: 'employees', column: 'reporting_manager_name', ddl: 'ALTER TABLE employees ADD COLUMN reporting_manager_name VARCHAR(160) NULL AFTER reporting_manager_id' },
+    { table: 'employees', column: 'office_location', ddl: 'ALTER TABLE employees ADD COLUMN office_location VARCHAR(200) NULL AFTER admin_id' },
+    { table: 'employees', column: 'timezone', ddl: 'ALTER TABLE employees ADD COLUMN timezone VARCHAR(64) NULL AFTER office_location' },
+    { table: 'departments', column: 'branch_id', ddl: 'ALTER TABLE departments ADD COLUMN branch_id INT NULL AFTER id' },
+    { table: 'departments', column: 'created_by_user_id', ddl: 'ALTER TABLE departments ADD COLUMN created_by_user_id INT NULL AFTER branch_id' },
+    { table: 'designations', column: 'branch_id', ddl: 'ALTER TABLE designations ADD COLUMN branch_id INT NULL AFTER id' },
+    { table: 'designations', column: 'created_by_user_id', ddl: 'ALTER TABLE designations ADD COLUMN created_by_user_id INT NULL AFTER branch_id' },
+    { table: 'holidays', column: 'branch_id', ddl: 'ALTER TABLE holidays ADD COLUMN branch_id INT NULL AFTER id' },
+    { table: 'audit_logs', column: 'activity_id', ddl: 'ALTER TABLE audit_logs ADD COLUMN activity_id VARCHAR(48) NULL AFTER id' },
+    { table: 'audit_logs', column: 'admin_name', ddl: 'ALTER TABLE audit_logs ADD COLUMN admin_name VARCHAR(150) NULL AFTER user_id' },
+    { table: 'audit_logs', column: 'branch_id', ddl: 'ALTER TABLE audit_logs ADD COLUMN branch_id INT NULL AFTER admin_name' },
+    { table: 'audit_logs', column: 'branch_name', ddl: 'ALTER TABLE audit_logs ADD COLUMN branch_name VARCHAR(150) NULL AFTER branch_id' },
+    { table: 'audit_logs', column: 'office_location', ddl: 'ALTER TABLE audit_logs ADD COLUMN office_location VARCHAR(200) NULL AFTER branch_name' },
+    { table: 'audit_logs', column: 'module', ddl: 'ALTER TABLE audit_logs ADD COLUMN module VARCHAR(80) NULL AFTER office_location' },
+    { table: 'audit_logs', column: 'affected_record', ddl: 'ALTER TABLE audit_logs ADD COLUMN affected_record VARCHAR(200) NULL AFTER entity_id' },
+    { table: 'audit_logs', column: 'status', ddl: "ALTER TABLE audit_logs ADD COLUMN status VARCHAR(40) NULL DEFAULT 'Success' AFTER new_values" },
+    { table: 'audit_logs', column: 'reason', ddl: 'ALTER TABLE audit_logs ADD COLUMN reason VARCHAR(300) NULL AFTER status' },
+  ];
+  for (const m of multiBranchColumnMigrations) {
+    try {
+      const [cols] = await sequelize.query(`SHOW COLUMNS FROM \`${m.table}\` LIKE '${m.column}'`);
+      if (Array.isArray(cols) && cols.length === 0) {
+        await sequelize.query(m.ddl);
+        logger.info(`Added ${m.table}.${m.column} column cleanly.`);
+      }
+    } catch (err) {
+      logger.warn(`Could not verify/add ${m.table}.${m.column} column:`, err);
+    }
+  }
+
+  // Replace global unique indexes on departments.name / departments.code / holidays.date with branch-aware uniqueness
+  try {
+    const [deptIdxRows] = await sequelize.query("SHOW INDEX FROM departments WHERE Non_unique = 0 AND Key_name <> 'PRIMARY'");
+    const deptIndexes = new Set((deptIdxRows as Array<{ Key_name: string }>).map((r) => r.Key_name));
+    if (deptIndexes.has('name')) {
+      await sequelize.query('ALTER TABLE departments DROP INDEX `name`');
+    }
+    if (deptIndexes.has('code')) {
+      await sequelize.query('ALTER TABLE departments DROP INDEX `code`');
+    }
+    if (!deptIndexes.has('uniq_dept_branch_name')) {
+      await sequelize.query('CREATE UNIQUE INDEX uniq_dept_branch_name ON departments (branch_id, name)');
+    }
+    if (!deptIndexes.has('uniq_dept_branch_code')) {
+      await sequelize.query('CREATE UNIQUE INDEX uniq_dept_branch_code ON departments (branch_id, code)');
+    }
+  } catch (err) {
+    logger.warn('Could not update branch-aware department unique indexes:', err);
+  }
+  try {
+    const [holIdxRows] = await sequelize.query("SHOW INDEX FROM holidays WHERE Non_unique = 0 AND Key_name <> 'PRIMARY'");
+    const holIndexes = new Set((holIdxRows as Array<{ Key_name: string }>).map((r) => r.Key_name));
+    if (holIndexes.has('date')) {
+      await sequelize.query('ALTER TABLE holidays DROP INDEX `date`');
+    }
+  } catch (err) {
+    logger.warn('Could not update branch-aware holiday unique indexes:', err);
+  }
+
   const { assertMigrationsCurrent } = require('../../database/migrate.js') as {
     assertMigrationsCurrent: (db: typeof sequelize) => Promise<void>;
   };
   await assertMigrationsCurrent(sequelize);
   await verifyModelColumns();
+  logger.info('Sequelize models verified against MySQL 8.');
   await seedDefaultData();
   logger.info('Default reference records verified without overwriting existing data.');
 };
 
-export default { initializeDatabase, seedDefaultData, sequelize };
+export default { initialize

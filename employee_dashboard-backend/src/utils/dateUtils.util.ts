@@ -163,6 +163,11 @@ export const formatGeneratedDateTime = (date: Date = new Date()): string => {
   return `${pick('day')}-${pick('month')}-${pick('year')}, ${pick('hour')}:${pick('minute')} ${pick('dayPeriod')}`;
 };
 
+export const formatDurationClock = (seconds: number): string =>
+  [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map((part) => String(part).padStart(2, '0'))
+    .join(':');
+
 export const formatWorkingDurationText = (
   workingMinutes?: number | null,
   workingHours?: number | null

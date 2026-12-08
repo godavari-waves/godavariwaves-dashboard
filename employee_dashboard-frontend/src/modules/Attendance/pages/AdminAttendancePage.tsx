@@ -192,7 +192,7 @@ const AttendanceDrawer: React.FC<AttendanceDrawerProps> = ({ row, mode, onClose,
                   {[
                     ['Login Time', formatTime12Hour(row.loginTime, '—')],
                     ['Logout Time', formatTime12Hour(row.logoutTime, '—')],
-                    ['Working Hours', attendanceService.formatWorkingHours(row.workingMinutes)],
+                    ['Working Hours', row.workingHoursText || attendanceService.formatWorkingHours(row.workingMinutes)],
                     ['Late Duration', row.loginTime ? (row.lateDuration || formatLateDuration(row.lateMinutes)) : '—'],
                     ['Status', row.status],
                   ].map(([label, value]) => (
