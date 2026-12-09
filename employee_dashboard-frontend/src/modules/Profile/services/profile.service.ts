@@ -11,6 +11,14 @@ export const FIELD_DISPLAY_NAMES: Record<string, string> = {
   date_of_birth: 'Date of Birth',
   bio: 'Bio',
   skills: 'Skills',
+  company_email: 'Company Email',
+  gender: 'Gender',
+  joining_date: 'Joining Date',
+  employment_type: 'Employment Type',
+  employment_status: 'Employment Status',
+  department: 'Department',
+  designation: 'Designation',
+  reporting_manager_name: 'Reporting Manager',
 };
 
 export const getFieldDisplayName = (field: string): string => {

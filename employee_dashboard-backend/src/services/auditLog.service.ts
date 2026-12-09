@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { Op } from 'sequelize';
+import { Op, type Transaction } from 'sequelize';
 import { AuditLog, Branch, Employee, Role, User } from '../models';
 import { logger } from '../utils/logger.util';
 import { formatTime12Hour, getTodayDateString } from '../utils/dateUtils.util';
@@ -40,7 +40,7 @@ const parseUserAgent = (userAgent?: string | null) => {
 };
 
 export class AuditLogService {
-  private async resolveContext(input: AuditLogInput) {
+  private async resolveContext(input: AuditLogInput, transaction?: Transaction) {
     let adminName: string | null = null;
     let affectedEmployee: string | null = null;
     let branchId: number | null = input.branchId ?? null;
@@ -52,10 +52,12 @@ export class AuditLogService {
         Employee.findOne({
           where: { user_id: input.userId },
           attributes: ['full_name', 'branch_id', 'office_location'],
+          transaction,
         }),
         User.findByPk(input.userId, {
           attributes: ['email', 'branch_id'],
           include: [{ model: Role, as: 'role', attributes: ['name'] }],
+          transaction,
         }),
       ]);
       const actorRole = actorUser?.get('role') as Role | undefined;
@@ -71,6 +73,7 @@ export class AuditLogService {
     if (input.entityType === 'Employee' && input.entityId) {
       const targetEmp = await Employee.findByPk(input.entityId, {
         attributes: ['full_name', 'employee_code', 'branch_id', 'office_location'],
+        transaction,
       });
       if (targetEmp) {
         affectedEmployee = `${targetEmp.full_name} (${targetEmp.employee_code})`;
@@ -80,7 +83,7 @@ export class AuditLogService {
     }
 
     if (branchId) {
-      const branch = await Branch.findByPk(branchId, { attributes: ['name', 'office_location', 'branch_code'] });
+      const branch = await Branch.findByPk(branchId, { attributes: ['name', 'office_location', 'branch_code'], transaction });
       if (branch) {
         branchName = branch.name;
         if (!officeLocation) officeLocation = branch.office_location;
@@ -90,11 +93,11 @@ export class AuditLogService {
     return { adminName, affectedEmployee, branchId, branchName, officeLocation };
   }
 
-  public async log(input: AuditLogInput): Promise<void> {
+  public async log(input: AuditLogInput, transaction?: Transaction): Promise<void> {
     try {
       const now = new Date();
       const { adminName, affectedEmployee, branchId, branchName, officeLocation } =
-        await this.resolveContext(input);
+        await this.resolveContext(input, transaction);
 
       const baseValues =
         input.newValues && typeof input.newValues === 'object' && !Array.isArray(input.newValues)
@@ -161,9 +164,9 @@ export class AuditLogService {
         reason: input.reason ?? null,
         ip_address: input.ipAddress ?? null,
         user_agent: input.userAgent ?? null,
-      });
+      }, { transaction });
 
-      emitSuperAdminActivity({
+      const publishActivity = () => emitSuperAdminActivity({
         id: created.id,
         activityId,
         adminId: created.user_id,
@@ -180,7 +183,10 @@ export class AuditLogService {
         time: timeStr,
         status: created.status || 'Success',
       });
+      if (transaction) transaction.afterCommit(publishActivity);
+      else publishActivity();
     } catch (err) {
+      if (transaction) throw err;
       logger.warn('Failed to write audit log', err);
     }
   }

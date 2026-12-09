@@ -369,6 +369,7 @@ export const ManageEmployeesPage: React.FC = () => {
       const numericId = Number(id);
       if (Number.isFinite(numericId) && numericId > 0) {
         await employeeService.updateEmployeeOnBackend(numericId, {
+          employee_code: updates.employeeId,
           first_name: updates.firstName,
           last_name: updates.lastName,
           company_email: updates.companyEmail,

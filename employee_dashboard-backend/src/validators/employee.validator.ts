@@ -2,6 +2,15 @@ import { z } from 'zod';
 
 export const ALLOWED_SPECIAL_CHARS_REGEX = /[!@#$%^&*()_+\-=?.,]/;
 const GENERAL_EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+const validateIsoDate = (value: unknown, label: string): string | null => {
+  if (typeof value !== 'string' || !ISO_DATE_REGEX.test(value)) return `${label} must be a valid date.`;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value
+    ? `${label} must be a valid date.`
+    : null;
+};
 
 export const EMAIL_ERRORS = {
   INVALID_GMAIL: 'Please enter a valid Gmail address.',
@@ -126,6 +135,13 @@ export const createEmployeeSchema = z
   })
   .passthrough()
   .superRefine((data, ctx) => {
+    for (const [field, label] of [['joining_date', 'Joining date'], ['date_of_birth', 'Date of birth']] as const) {
+      if (data[field] !== undefined && data[field] !== null && data[field] !== '') {
+        const dateError = validateIsoDate(data[field], label);
+        if (dateError) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message: dateError });
+      }
+    }
+
     const emailErr = validateCompanyEmailFormat(data.company_email);
     if (emailErr) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['company_email'], message: emailErr });
@@ -177,6 +193,13 @@ export const updateEmployeeSchema = z
   })
   .passthrough()
   .superRefine((data, ctx) => {
+    for (const [field, label] of [['joining_date', 'Joining date'], ['date_of_birth', 'Date of birth']] as const) {
+      if (data[field] !== undefined && data[field] !== null && data[field] !== '') {
+        const dateError = validateIsoDate(data[field], label);
+        if (dateError) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message: dateError });
+      }
+    }
+
     if (data.company_email !== undefined) {
       const emailErr = validateCompanyEmailFormat(data.company_email);
       if (emailErr) {
