@@ -20,6 +20,7 @@ import profileService, { getFieldDisplayName } from '../services/profile.service
 import type { ProfileRequestStatus, ProfileUpdateRequest } from '../types/profile.types';
 import { getAssetUrl } from '../../../config/env.config';
 import { useLiveSync } from '../../../hooks/useLiveSync';
+import { formatProfileValue } from '../utils/profileDates';
 
 const statusBadgeStyles: Record<ProfileRequestStatus, string> = {
   Pending: 'bg-amber-50 text-amber-700 ring-amber-200',
@@ -421,16 +422,16 @@ function AdminProfileRequestsPage() {
                         <div className="flex items-center gap-2">
                           <span
                             className="inline-block max-w-[140px] truncate rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-500 line-through"
-                            title={req.current_value || 'Not set'}
+                            title={formatProfileValue(req.field_name, req.current_value, 'Not set')}
                           >
-                            {req.current_value || 'Not set'}
+                            {formatProfileValue(req.field_name, req.current_value, 'Not set')}
                           </span>
                           <ArrowRight className="h-3 w-3 shrink-0 text-slate-400" />
                           <span
                             className="inline-block max-w-[160px] truncate rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 border border-emerald-200"
-                            title={req.requested_value}
+                            title={formatProfileValue(req.field_name, req.requested_value)}
                           >
-                            {req.requested_value}
+                            {formatProfileValue(req.field_name, req.requested_value)}
                           </span>
                         </div>
                       </td>
@@ -530,11 +531,11 @@ function AdminProfileRequestsPage() {
                 </p>
                 <div className="mt-1.5 flex items-center gap-2">
                   <span className="line-through text-slate-500">
-                    {approvingItem.current_value || 'Not set'}
+                    {formatProfileValue(approvingItem.field_name, approvingItem.current_value, 'Not set')}
                   </span>
                   <ArrowRight className="h-3 w-3 text-slate-400" />
                   <span className="font-bold text-emerald-700">
-                    {approvingItem.requested_value}
+                    {formatProfileValue(approvingItem.field_name, approvingItem.requested_value)}
                   </span>
                 </div>
               </div>

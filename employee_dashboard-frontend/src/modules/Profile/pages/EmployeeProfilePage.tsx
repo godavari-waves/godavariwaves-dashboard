@@ -11,6 +11,10 @@ import { useToast } from '../../../providers/ToastProvider';
 import { useAuth } from '../../../context/AuthContext';
 import { getAssetUrl } from '../../../config/env.config';
 import { useLiveSync } from '../../../hooks/useLiveSync';
+import { isAxiosError } from 'axios';
+import { getFieldDisplayName } from '../services/profile.service';
+import type { ProfileUpdateRequest } from '../types/profile.types';
+import { formatProfileValue, formatRequestDate, getDateOfBirthError } from '../utils/profileDates';
 import {
   PageTransition,
   Card,
@@ -43,16 +47,8 @@ interface ProfileData {
     reportingManager?: { full_name: string; employee_code: string } | null;
     user?: { role?: { name: string } } | null;
   };
-  updateRequests: Array<{
-    id: number;
-    field_name: string;
-    current_value?: string | null;
-    requested_value: string;
-    reason: string;
-    status: 'Pending' | 'Approved' | 'Rejected';
-    rejection_reason?: string | null;
-    createdAt: string;
-  }>;
+  updateRequests: ProfileUpdateRequest[];
+  officeTimeZone?: string;
   requestableFields: Array<{ key: string; label: string }>;
 }
 
@@ -65,6 +61,8 @@ export const EmployeeProfilePage: React.FC = () => {
 
   const [fieldName, setFieldName] = useState('phone');
   const [requestedValue, setRequestedValue] = useState('');
+  const [dobDraft, setDobDraft] = useState<string | null>(null);
+  const [dobError, setDobError] = useState<string | null>(null);
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -87,6 +85,16 @@ export const EmployeeProfilePage: React.FC = () => {
 
   useLiveSync(loadProfile);
 
+  const isDob = fieldName === 'date_of_birth';
+  const isDateField = isDob || fieldName === 'joining_date';
+  const currentDob = data?.profile.date_of_birth;
+  const currentDateValue = isDob ? currentDob : data?.profile.joining_date;
+  const dobValue = dobDraft ?? currentDateValue ?? '';
+  const dobValidationError = dobDraft !== null
+    ? getDateOfBirthError(dobDraft, currentDob, data?.officeTimeZone)
+    : null;
+  const displayedDobError = dobError || dobValidationError;
+
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -105,7 +113,13 @@ export const EmployeeProfilePage: React.FC = () => {
 
   const handleRequestSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!requestedValue.trim() || !reason.trim()) {
+    const value = isDateField ? dobValue : requestedValue.trim();
+    if (isDob) {
+      const error = getDateOfBirthError(value, currentDob, data?.officeTimeZone);
+      setDobError(error);
+      if (error) return;
+    }
+    if (!value || !reason.trim()) {
       showToast('Please enter the requested new value and reason.', 'error');
       return;
     }
@@ -113,15 +127,20 @@ export const EmployeeProfilePage: React.FC = () => {
     try {
       await apiClient.post('/profile/update-requests', {
         field_name: fieldName,
-        requested_value: requestedValue.trim(),
+        requested_value: value,
         reason: reason.trim(),
       });
       showToast('Profile update request submitted for Admin approval.', 'success');
-      setRequestedValue('');
+      if (isDob) setDobDraft(null);
+      else setRequestedValue('');
       setReason('');
       await loadProfile();
     } catch (err) {
-      showToast(extractApiError(err), 'error');
+      if (isDob && isAxiosError(err) && err.response?.status === 400) {
+        setDobError(extractApiError(err));
+      } else {
+        showToast(extractApiError(err), 'error');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -161,14 +180,24 @@ export const EmployeeProfilePage: React.FC = () => {
       { key: 'phone', label: 'Phone Number' },
       { key: 'personal_email', label: 'Personal Email' },
       { key: 'address', label: 'Residential Address' },
+      { key: 'company_email', label: 'Company Email' },
+      { key: 'gender', label: 'Gender' },
+      { key: 'joining_date', label: 'Joining Date' },
+      { key: 'employment_type', label: 'Employment Type' },
+      { key: 'employment_status', label: 'Employment Status' },
+      { key: 'department', label: 'Department' },
+      { key: 'designation', label: 'Designation' },
+      { key: 'reporting_manager_name', label: 'Reporting Manager' },
     ],
   };
 
   const { profile, updateRequests, requestableFields } = data || emptyProfile;
   const avatarUrl = getAssetUrl(profile.profile_picture);
-  const currentFieldValue = String(
-    (profile as unknown as Record<string, unknown>)[fieldName] ?? 'Not Set'
-  );
+  const currentFieldValue = fieldName === 'department'
+    ? profile.department?.name || 'Not Set'
+    : fieldName === 'designation'
+      ? profile.designation?.title || 'Not Set'
+      : formatProfileValue(fieldName, String((profile as unknown as Record<string, unknown>)[fieldName] ?? ''));
 
   const infoGrid = [
     { label: 'Employee ID', value: profile.employee_code, protected: true },
@@ -190,7 +219,7 @@ export const EmployeeProfilePage: React.FC = () => {
     { label: 'Joining Date', value: profile.joining_date, protected: true },
     { label: 'Employment Type', value: profile.employment_type, protected: true },
     { label: 'System Role', value: profile.user?.role?.name || 'Employee', protected: true },
-    { label: 'Date of Birth', value: profile.date_of_birth || 'Not Set' },
+    { label: 'Date of Birth', value: formatProfileValue('date_of_birth', currentDob) },
     { label: 'Address', value: profile.address || 'Not Set' },
   ];
 
@@ -289,7 +318,7 @@ export const EmployeeProfilePage: React.FC = () => {
         <Card className="p-6 lg:col-span-5">
           <h3 className="text-[18px] font-semibold text-[#111827]">Request Profile Update</h3>
           <p className="text-[13px] text-[#6B7280] mt-1 mb-4">
-            Protected fields (Employee ID, Role, Department, Designation, Status) are controlled by Admin.
+            Select any profile field available to you, enter the requested value, and submit it for Admin approval.
           </p>
 
           <form onSubmit={handleRequestSubmit} className="space-y-4">
@@ -299,7 +328,11 @@ export const EmployeeProfilePage: React.FC = () => {
               </label>
               <select
                 value={fieldName}
-                onChange={(e) => setFieldName(e.target.value)}
+                onChange={(e) => {
+                  setFieldName(e.target.value);
+                  setDobDraft(null);
+                  setDobError(null);
+                }}
                 className="gw-input"
               >
                 {requestableFields.map((f) => (
@@ -318,17 +351,41 @@ export const EmployeeProfilePage: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-[13px] font-semibold text-[#374151] mb-1.5">
-                Requested New Value
+              <label htmlFor="profile-requested-value" className="block text-[13px] font-semibold text-[#374151] mb-1.5">
+                {isDob ? 'Requested Date of Birth' : fieldName === 'joining_date' ? 'Requested Joining Date' : 'Requested New Value'}
               </label>
-              <input
-                type={fieldName === 'date_of_birth' ? 'date' : 'text'}
-                required
-                value={requestedValue}
-                onChange={(e) => setRequestedValue(e.target.value)}
-                placeholder="Enter new value..."
-                className="gw-input"
-              />
+              {isDateField ? (
+                <>
+                  <input
+                    id="profile-requested-value"
+                    type="date"
+                    value={dobValue}
+                    onChange={(e) => {
+                      setDobDraft(e.target.value);
+                      setDobError(null);
+                    }}
+                    onInvalid={() => setDobError('Enter a valid date of birth.')}
+                    aria-invalid={Boolean(displayedDobError)}
+                    aria-describedby={displayedDobError ? 'profile-dob-error' : undefined}
+                    className="gw-input"
+                  />
+                  {displayedDobError && (
+                    <p id="profile-dob-error" role="alert" className="mt-1 text-xs text-[#DC2626]">
+                      {displayedDobError}
+                    </p>
+                  )}
+                </>
+              ) : (
+                <input
+                  id="profile-requested-value"
+                  type="text"
+                  required
+                  value={requestedValue}
+                  onChange={(e) => setRequestedValue(e.target.value)}
+                  placeholder="Enter new value..."
+                  className="gw-input"
+                />
+              )}
             </div>
 
             <div>
@@ -365,15 +422,25 @@ export const EmployeeProfilePage: React.FC = () => {
                 <div key={r.id} className="p-5">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-[15px] font-semibold text-[#111827] capitalize">
-                      {r.field_name.replace(/_/g, ' ')}
+                      {r.field_name === 'date_of_birth' ? getFieldDisplayName(r.field_name) : r.field_name.replace(/_/g, ' ')}
                     </p>
                     <StatusBadge status={r.status} />
                   </div>
                   <p className="text-[13px] text-[#6B7280] mt-1">
-                    {r.current_value || 'Not Set'} {' → '}
-                    <span className="font-semibold text-[#2563EB]">{r.requested_value}</span>
+                    {formatProfileValue(r.field_name, r.current_value)} {' → '}
+                    <span className="font-semibold text-[#2563EB]">
+                      {formatProfileValue(r.field_name, r.requested_value)}
+                    </span>
                   </p>
                   <p className="text-[13px] text-[#374151] mt-1">{r.reason}</p>
+                  {r.field_name === 'date_of_birth' && (
+                    <p className="text-[13px] text-[#6B7280] mt-1">
+                      Requested: {formatRequestDate(r.createdAt, data?.officeTimeZone)}
+                      {r.status !== 'Pending' && r.reviewed_at && (
+                        <> · {r.status}: {formatRequestDate(r.reviewed_at, data?.officeTimeZone)}</>
+                      )}
+                    </p>
+                  )}
                   {r.status === 'Rejected' && r.rejection_reason && (
                     <div className="mt-2.5 p-2.5 rounded-[10px] bg-[#FEF2F2] border border-[#FECACA] text-[12px] text-[#DC2626] flex items-center gap-2">
                       <AlertCircle className="w-4 h-4 shrink-0" />

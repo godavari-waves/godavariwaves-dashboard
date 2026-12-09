@@ -32,10 +32,13 @@ export const EditEmployeeDrawer: React.FC<EditEmployeeDrawerProps> = ({
 }) => {
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
+  const [employeeId, setEmployeeId] = useState('');
   const [gender, setGender] = useState<GenderType>('Male');
   const [mobileNumber, setMobileNumber] = useState('');
   const [personalEmail, setPersonalEmail] = useState('');
   const [address, setAddress] = useState('');
+  const [dateOfBirth, setDateOfBirth] = useState('');
+  const [joiningDate, setJoiningDate] = useState('');
 
   // Company Information
   const [companyEmail, setCompanyEmail] = useState('');
@@ -62,10 +65,13 @@ export const EditEmployeeDrawer: React.FC<EditEmployeeDrawerProps> = ({
 
     setFirstName(employee.firstName || '');
     setLastName(employee.lastName || '');
+    setEmployeeId(employee.employeeId || '');
     setGender(employee.gender || 'Male');
     setMobileNumber(employee.mobileNumber || '');
     setPersonalEmail(employee.personalEmail || '');
     setAddress(employee.address || '');
+    setDateOfBirth(employee.dateOfBirth || '');
+    setJoiningDate(employee.joiningDate || '');
     setCompanyEmail(employee.companyEmail || '');
 
     setDepartment(employee.department as DepartmentType);
@@ -139,12 +145,15 @@ export const EditEmployeeDrawer: React.FC<EditEmployeeDrawerProps> = ({
 
     try {
       const result = await onSave(employee.id, {
+        employeeId: employeeId.trim(),
         firstName: firstName.trim(),
         lastName: lastName.trim(),
         gender,
         mobileNumber: mobileNumber.trim(),
         personalEmail: personalEmail.trim().toLowerCase(),
         address: address.trim(),
+        dateOfBirth,
+        joiningDate,
         companyEmail: companyEmail.trim().toLowerCase(),
         department,
         designation: selectedTitle,
@@ -220,6 +229,20 @@ export const EditEmployeeDrawer: React.FC<EditEmployeeDrawerProps> = ({
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Employee ID <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={30}
+                  value={employeeId}
+                  onChange={(e) => setEmployeeId(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   First Name <span className="text-rose-500">*</span>
@@ -339,6 +362,16 @@ export const EditEmployeeDrawer: React.FC<EditEmployeeDrawerProps> = ({
                 )}
               </div>
 
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Date of Birth</label>
+                <input
+                  type="date"
+                  value={dateOfBirth}
+                  onChange={(e) => setDateOfBirth(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+
               <div className="sm:col-span-2">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Address</label>
                 <textarea
@@ -450,6 +483,17 @@ export const EditEmployeeDrawer: React.FC<EditEmployeeDrawerProps> = ({
                     </option>
                   ))}
                 </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Joining Date</label>
+                <input
+                  type="date"
+                  required
+                  value={joiningDate}
+                  onChange={(e) => setJoiningDate(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
               </div>
 
               <div>

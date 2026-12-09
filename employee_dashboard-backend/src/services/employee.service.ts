@@ -507,6 +507,17 @@ export class EmployeeService {
     if (!emp) throw new AppError('Employee not found.', 404);
     this.ensureEmployeeBranchScope(emp, branchIdScope);
 
+    if (updates.employee_code !== undefined) {
+      const employeeCode = String(updates.employee_code).trim();
+      if (!employeeCode) throw new AppError('Employee ID is required.', 400);
+      if (employeeCode.length > 30) throw new AppError('Employee ID cannot exceed 30 characters.', 400);
+      const duplicateCode = await Employee.findOne({
+        where: { employee_code: employeeCode, id: { [Op.ne]: emp.id } },
+      });
+      if (duplicateCode) throw new AppError('Employee ID is already in use.', 409);
+      emp.employee_code = employeeCode;
+    }
+
     const user = await User.findByPk(emp.user_id);
     const targetRole = user ? await Role.findByPk(user.role_id) : null;
     let requestedRole: Role | null = null;
@@ -688,8 +699,8 @@ export class EmployeeService {
       module: 'Employee Management',
       affectedRecord: `${emp.full_name} (${emp.employee_code})`,
       branchId: emp.branch_id ?? null,
-      oldValues: { department_id: oldSnapshot.department_id, designation_id: oldSnapshot.designation_id, status: oldSnapshot.employment_status },
-      newValues: { department_id: emp.department_id, designation_id: emp.designation_id, status: emp.employment_status },
+      oldValues: { employee_code: oldSnapshot.employee_code, department_id: oldSnapshot.department_id, designation_id: oldSnapshot.designation_id, status: oldSnapshot.employment_status },
+      newValues: { employee_code: emp.employee_code, department_id: emp.department_id, designation_id: emp.designation_id, status: emp.employment_status },
     });
 
     await notificationService.notifyAdmins(
