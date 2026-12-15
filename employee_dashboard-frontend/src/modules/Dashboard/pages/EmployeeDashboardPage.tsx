@@ -595,7 +595,7 @@ export const EmployeeDashboardPage: React.FC = () => {
                 {punches.map((punch) => (
                   <div key={punch.event} className="rounded-xl border border-slate-100 bg-slate-50/70 p-3">
                     <p className="text-xs text-slate-500">
-                      {punch.time ? formatTime(punch.time) : punch.closes ? `${punch.opens}–${punch.closes}` : `Opens at ${punch.opens}`}
+                      {punch.time ? formatTime(punch.time) : punch.opens ? (punch.closes ? `${punch.opens}–${punch.closes}` : `Opens at ${punch.opens}`) : 'Timing unavailable'}
                     </p>
                     <button
                       type="button"

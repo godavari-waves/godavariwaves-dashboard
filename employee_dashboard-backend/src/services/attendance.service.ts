@@ -50,9 +50,13 @@ export class AttendanceService {
   public async punch(employeeId: number, userId: number, event: unknown, ipAddress?: string, date?: unknown, notes?: string) {
     const now = new Date();
     const { dateStr, minutesOfDay } = getOfficeDateParts(now);
-    const employee = await Employee.findByPk(employeeId, { attributes: ['id', 'branch_id'] });
-    const branchTiming = employee?.branch_id
-      ? await BranchTiming.findOne({ where: { branch_id: employee.branch_id } })
+    const [employee, user] = await Promise.all([
+      Employee.findByPk(employeeId, { attributes: ['id', 'branch_id'] }),
+      User.findByPk(userId, { attributes: ['id', 'branch_id'] }),
+    ]);
+    const resolvedBranchId = employee?.branch_id ?? user?.branch_id ?? null;
+    const branchTiming = resolvedBranchId
+      ? await BranchTiming.findOne({ where: { branch_id: resolvedBranchId } })
       : null;
     const schedule = {
       // These are the same four effective punch times shown by the dashboard.
@@ -127,7 +131,7 @@ export class AttendanceService {
       if (latest?.clock_out || latest?.is_approved) throw new AppError('Attendance is closed for today.', 409);
       throw new AppError('Attendance has changed. Check your latest punches before trying again.', 409);
     }
-    emitHrmsSync('attendance', event, { employeeId, branchId: employee?.branch_id ?? null, date: dateStr });
+    emitHrmsSync('attendance', event, { employeeId, branchId: resolvedBranchId, date: dateStr });
     return this.getTodayAttendance(employeeId, now);
   }
 

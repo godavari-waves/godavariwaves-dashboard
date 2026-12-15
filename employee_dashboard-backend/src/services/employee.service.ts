@@ -1113,9 +1113,15 @@ export class EmployeeService {
     const now = new Date();
     const officeNow = getOfficeDateParts(now);
 
-    const empRecord = await Employee.findByPk(employeeId, { attributes: ['id', 'branch_id', 'department_id'] });
-    const branchTiming = empRecord?.branch_id
-      ? await BranchTiming.findOne({ where: { branch_id: empRecord.branch_id } })
+    const [empRecord, userRecord] = await Promise.all([
+      Employee.findByPk(employeeId, { attributes: ['id', 'branch_id', 'department_id'] }),
+      User.findByPk(userId, { attributes: ['id', 'branch_id'] }),
+    ]);
+    // Admin users entering the employee portal can have the authoritative
+    // branch on users.branch_id even when a legacy employee row is unassigned.
+    const resolvedBranchId = empRecord?.branch_id ?? userRecord?.branch_id ?? null;
+    const branchTiming = resolvedBranchId
+      ? await BranchTiming.findOne({ where: { branch_id: resolvedBranchId } })
       : null;
     const absentTimeStr = branchTiming?.absent_time || '11:00';
     const absentMinutesThreshold = parseTimeToMinutes(absentTimeStr);
@@ -1143,8 +1149,8 @@ export class EmployeeService {
         const holiday = await Holiday.findOne({
           where: {
             date: today,
-            ...(empRecord?.branch_id
-              ? { [Op.or]: [{ branch_id: null }, { branch_id: empRecord.branch_id }] }
+            ...(resolvedBranchId
+              ? { [Op.or]: [{ branch_id: null }, { branch_id: resolvedBranchId }] }
               : {}),
           },
         });
@@ -1341,7 +1347,10 @@ export class EmployeeService {
       // Resolve timing from the employee's current branch on every dashboard
       // request. This prevents a stale/default schedule from being cached in
       // the dashboard response after Super Admin updates BranchTiming.
-      officeTimezone: (employee.get('branch') as Branch | undefined)?.timezone || OFFICE_TIMEZONE,
+      officeTimezone:
+        (employee.get('branch') as Branch | undefined)?.timezone ||
+        (userRecord?.branch_id ? (await Branch.findByPk(userRecord.branch_id))?.timezone : null) ||
+        OFFICE_TIMEZONE,
       officeTiming: branchTiming?.toJSON() || null,
       todayTasks: pendingTasks.slice(0, 6),
       leaveOverview: {
