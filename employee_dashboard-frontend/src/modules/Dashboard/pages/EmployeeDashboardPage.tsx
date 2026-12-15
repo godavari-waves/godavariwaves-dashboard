@@ -47,6 +47,12 @@ interface DashboardData {
   };
   today: string;
   officeTimezone?: string;
+  officeTiming?: {
+    morning_clock_in_end?: string | null;
+    morning_clock_out_end?: string | null;
+    afternoon_clock_in_end?: string | null;
+    afternoon_clock_out_end?: string | null;
+  } | null;
   summary: {
     todayAttendanceStatus: string;
     workingHours: number;
@@ -158,10 +164,10 @@ export const EmployeeDashboardPage: React.FC = () => {
     timeZone: data?.officeTimezone || 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).format(nowMs);
   const punches = [
-    { event: 'morning-in', label: 'Morning Clock-In', opens: '09:30', closes: '23:00', time: data?.todayAttendance?.clock_in },
-    { event: 'afternoon-in', label: 'Afternoon Clock-In', opens: '13:30', time: data?.todayAttendance?.afternoon_clock_in },
-    { event: 'afternoon-out', label: 'Afternoon Clock-Out', opens: '14:30', closes: '15:00', time: data?.todayAttendance?.afternoon_clock_out },
-    { event: 'evening-out', label: 'Evening Clock-Out', opens: '18:30', closes: '19:00', time: data?.todayAttendance?.clock_out },
+    { event: 'morning-in', label: 'Morning Clock-In', opens: data?.officeTiming?.morning_clock_in_end || '', closes: '23:00', time: data?.todayAttendance?.clock_in },
+    { event: 'afternoon-in', label: 'Afternoon Clock-In', opens: data?.officeTiming?.morning_clock_out_end || '', time: data?.todayAttendance?.afternoon_clock_in },
+    { event: 'afternoon-out', label: 'Afternoon Clock-Out', opens: data?.officeTiming?.afternoon_clock_in_end || '', closes: '15:00', time: data?.todayAttendance?.afternoon_clock_out },
+    { event: 'evening-out', label: 'Evening Clock-Out', opens: data?.officeTiming?.afternoon_clock_out_end || '', closes: '19:00', time: data?.todayAttendance?.clock_out },
   ];
   const nextPunch = punches.find((punch) => !punch.time);
   const lastPunch = [...punches].reverse().find((punch) => punch.time);
@@ -591,7 +597,7 @@ export const EmployeeDashboardPage: React.FC = () => {
                     </p>
                     <button
                       type="button"
-                      disabled={!data || lastPunch?.event === 'evening-out' || nextPunch !== punch || punchTime < punch.opens ||
+                      disabled={!data || !punch.opens || lastPunch?.event === 'evening-out' || nextPunch !== punch || punchTime < punch.opens ||
                         (punch.closes != null && punchTime >= punch.closes) || clockLoading || isSubmittingWorkUpdate}
                       onClick={() => punch.event === 'evening-out' ? void handleClockOutClick() : void handleClockIn(punch.event)}
                       className="mt-2 w-full rounded-lg bg-blue-600 px-2 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-600"

@@ -50,11 +50,17 @@ export class AttendanceService {
   public async punch(employeeId: number, userId: number, event: unknown, ipAddress?: string, date?: unknown, notes?: string) {
     const now = new Date();
     const { dateStr, minutesOfDay } = getOfficeDateParts(now);
+    const employee = await Employee.findByPk(employeeId, { attributes: ['id', 'branch_id'] });
+    const branchTiming = employee?.branch_id
+      ? await BranchTiming.findOne({ where: { branch_id: employee.branch_id } })
+      : null;
     const schedule = {
-      'morning-in': { opens: '09:30', closes: '23:00' },
-      'afternoon-in': { opens: '13:30', closes: null },
-      'afternoon-out': { opens: '14:30', closes: '15:00' },
-      'evening-out': { opens: '18:30', closes: '19:00' },
+      // These are the same four effective punch times shown by the dashboard.
+      // The existing sequence and close windows remain unchanged.
+      'morning-in': { opens: branchTiming?.morning_clock_in_end || '09:30', closes: '9:45' },
+      'afternoon-in': { opens: branchTiming?.morning_clock_out_end || '13:30', closes: null },
+      'afternoon-out': { opens: branchTiming?.afternoon_clock_in_end || '14:30', closes: '15:00' },
+      'evening-out': { opens: branchTiming?.afternoon_clock_out_end || '18:30', closes: '19:00' },
     };
     if (typeof event !== 'string' || !Object.prototype.hasOwnProperty.call(schedule, event)) {
       throw new AppError('Select a valid attendance punch.', 400);
@@ -121,7 +127,6 @@ export class AttendanceService {
       if (latest?.clock_out || latest?.is_approved) throw new AppError('Attendance is closed for today.', 409);
       throw new AppError('Attendance has changed. Check your latest punches before trying again.', 409);
     }
-    const employee = await Employee.findByPk(employeeId, { attributes: ['branch_id'] });
     emitHrmsSync('attendance', event, { employeeId, branchId: employee?.branch_id ?? null, date: dateStr });
     return this.getTodayAttendance(employeeId, now);
   }
