@@ -34,6 +34,7 @@ import type {
   AttendanceRecord,
   LeaveBalanceItem,
   NotificationItem,
+  BranchTimingInfo,
 } from '../../../types/user.types';
 
 interface DashboardData {
@@ -47,12 +48,7 @@ interface DashboardData {
   };
   today: string;
   officeTimezone?: string;
-  officeTiming?: {
-    morning_clock_in_end?: string | null;
-    morning_clock_out_end?: string | null;
-    afternoon_clock_in_end?: string | null;
-    afternoon_clock_out_end?: string | null;
-  } | null;
+  officeTiming?: BranchTimingInfo | null;
   summary: {
     todayAttendanceStatus: string;
     workingHours: number;
@@ -163,13 +159,19 @@ export const EmployeeDashboardPage: React.FC = () => {
   useLiveSync(loadDashboard);
 
   const punchTime = new Intl.DateTimeFormat('en-GB', {
-    timeZone: data?.officeTimezone || 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    timeZone: data?.officeTimezone || user?.branch?.timezone || 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).format(nowMs);
+  // The auth response already contains the same branch timing object shown in
+  // Admin Profile. Use the dashboard response when available, with auth data
+  // as the immediate fallback for Admin employee-portal sessions.
+  const officeTiming = data?.officeTiming || user?.branch?.timings || null;
+  const timingWindow = (start?: string | null, end?: string | null): string =>
+    start && end ? `${start}–${end}` : start || end || 'Timing unavailable';
   const punches = [
-    { event: 'morning-in', label: 'Morning Clock-In', opens: data?.officeTiming?.morning_clock_in_end || '', closes: '23:00', time: data?.todayAttendance?.clock_in },
-    { event: 'afternoon-in', label: 'Afternoon Clock-In', opens: data?.officeTiming?.morning_clock_out_end || '', time: data?.todayAttendance?.afternoon_clock_in },
-    { event: 'afternoon-out', label: 'Afternoon Clock-Out', opens: data?.officeTiming?.afternoon_clock_in_end || '', closes: '15:00', time: data?.todayAttendance?.afternoon_clock_out },
-    { event: 'evening-out', label: 'Evening Clock-Out', opens: data?.officeTiming?.afternoon_clock_out_end || '', closes: '19:00', time: data?.todayAttendance?.clock_out },
+    { event: 'morning-in', label: 'Morning Clock-In', opens: officeTiming?.morning_clock_in_end || '', display: timingWindow(officeTiming?.morning_clock_in_start, officeTiming?.morning_clock_in_end), time: data?.todayAttendance?.clock_in },
+    { event: 'afternoon-in', label: 'Afternoon Clock-In', opens: officeTiming?.afternoon_clock_in_start || '', display: timingWindow(officeTiming?.afternoon_clock_in_start, officeTiming?.afternoon_clock_in_end), time: data?.todayAttendance?.afternoon_clock_in },
+    { event: 'afternoon-out', label: 'Afternoon Clock-Out', opens: officeTiming?.afternoon_clock_out_start || '', display: timingWindow(officeTiming?.afternoon_clock_out_start, officeTiming?.afternoon_clock_out_end), time: data?.todayAttendance?.afternoon_clock_out },
+    { event: 'evening-out', label: 'Evening Clock-Out', opens: officeTiming?.office_end_time || '', display: officeTiming?.office_end_time || 'Timing unavailable', time: data?.todayAttendance?.clock_out },
   ];
   const nextPunch = punches.find((punch) => !punch.time);
   const lastPunch = [...punches].reverse().find((punch) => punch.time);
@@ -595,12 +597,12 @@ export const EmployeeDashboardPage: React.FC = () => {
                 {punches.map((punch) => (
                   <div key={punch.event} className="rounded-xl border border-slate-100 bg-slate-50/70 p-3">
                     <p className="text-xs text-slate-500">
-                      {punch.time ? formatTime(punch.time) : punch.opens ? (punch.closes ? `${punch.opens}–${punch.closes}` : `Opens at ${punch.opens}`) : 'Timing unavailable'}
+                      {punch.time ? formatTime(punch.time) : punch.display}
                     </p>
                     <button
                       type="button"
                       disabled={!data || !punch.opens || lastPunch?.event === 'evening-out' || nextPunch !== punch || punchTime < punch.opens ||
-                        (punch.closes != null && punchTime >= punch.closes) || clockLoading || isSubmittingWorkUpdate}
+                        clockLoading || isSubmittingWorkUpdate}
                       onClick={() => punch.event === 'evening-out' ? void handleClockOutClick() : void handleClockIn(punch.event)}
                       className="mt-2 w-full rounded-lg bg-blue-600 px-2 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-600"
                     >
