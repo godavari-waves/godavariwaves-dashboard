@@ -1338,7 +1338,11 @@ export class EmployeeService {
         pendingWorkUpdatesCount,
       },
       todayAttendance: serializedTodayAttendance,
-      officeTimezone: OFFICE_TIMEZONE,
+      // Resolve timing from the employee's current branch on every dashboard
+      // request. This prevents a stale/default schedule from being cached in
+      // the dashboard response after Super Admin updates BranchTiming.
+      officeTimezone: (employee.get('branch') as Branch | undefined)?.timezone || OFFICE_TIMEZONE,
+      officeTiming: branchTiming?.toJSON() || null,
       todayTasks: pendingTasks.slice(0, 6),
       leaveOverview: {
         balances: leaveBalances,
