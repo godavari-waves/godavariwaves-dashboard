@@ -121,7 +121,9 @@ export const EmployeeDashboardPage: React.FC = () => {
   const navigate = useNavigate();
   const { showToast } = useToast();
   const { user } = useAuth();
-  const usesDailyPunches = user?.role === 'Employee';
+  // Admin/HR users can enter the employee portal when they have an employee
+  // profile. They must receive the same branch-based four-punch experience.
+  const usesDailyPunches = Boolean(user?.employee);
 
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);

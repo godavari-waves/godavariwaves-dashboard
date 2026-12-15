@@ -123,7 +123,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const isEmployee = Boolean(
     user &&
       user.employee &&
-      (user.dashboardAccess === 'employee' || user.dashboardAccess === 'both')
+      (user.dashboardAccess === 'employee' ||
+        user.dashboardAccess === 'both' ||
+        user.role === 'Admin' ||
+        user.role === 'HR')
   );
 
   const contextValue = useMemo<AuthContextValue>(

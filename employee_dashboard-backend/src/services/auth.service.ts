@@ -231,7 +231,9 @@ export class AuthService {
       this.recordFailedAttempt(trackerKey, normalizedEmail, 'No admin dashboard access', user.id, portal, ipAddress, userAgent);
       throw new AppError('You do not have Admin Dashboard access. Please use Employee Login.', 403);
     }
-    if (portal === 'employee' && safeUser.dashboardAccess === 'admin') {
+    const canUseEmployeePortalAsBranchAdmin =
+      (safeUser.role === 'Admin' || safeUser.role === 'HR') && Boolean(safeUser.employee);
+    if (portal === 'employee' && safeUser.dashboardAccess === 'admin' && !canUseEmployeePortalAsBranchAdmin) {
       this.recordFailedAttempt(trackerKey, normalizedEmail, 'Restricted to admin dashboard', user.id, portal, ipAddress, userAgent);
       throw new AppError('This account is restricted to Admin Dashboard access.', 403);
     }

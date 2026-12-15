@@ -138,7 +138,9 @@ function LoginForm({ portal }: LoginFormProps) {
         (user.role === 'Admin' || user.role === 'HR') &&
         (user.dashboardAccess === 'admin' || user.dashboardAccess === 'both');
 
-      if (isSuperAdminUser) {
+      if (portal === 'employee' && user.employee && !isSuperAdminUser) {
+        navigate('/employee/dashboard', { replace: true });
+      } else if (isSuperAdminUser) {
         navigate('/super-admin', { replace: true });
       } else if (isAdminUser) {
         navigate('/admin', { replace: true });
