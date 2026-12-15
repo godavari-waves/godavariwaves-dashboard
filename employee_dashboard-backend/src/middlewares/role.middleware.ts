@@ -77,7 +77,13 @@ export const requireEmployee = (req: Request, _res: Response, next: NextFunction
   if (!req.user.employeeId) {
     return next(new AppError('No employee profile associated with this account.', 403));
   }
-  if (req.user.dashboardAccess !== 'employee' && req.user.dashboardAccess !== 'both') {
+  const isBranchAdminWithEmployeeProfile =
+    (req.user.role === 'Admin' || req.user.role === 'HR') && Boolean(req.user.employeeId);
+  if (
+    !isBranchAdminWithEmployeeProfile &&
+    req.user.dashboardAccess !== 'employee' &&
+    req.user.dashboardAccess !== 'both'
+  ) {
     return next(new AppError('Forbidden: Employee dashboard access is not enabled.', 403));
   }
   next();

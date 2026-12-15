@@ -6,13 +6,20 @@ import { AppError } from '../../utils/appError.util';
 import { ROLES } from '../../constants/roles.constants';
 
 export class AttendanceController {
+  private isSelfServicePortalUser(req: Request): boolean {
+    return Boolean(
+      req.user?.employeeId &&
+        (req.user.role === ROLES.EMPLOYEE || req.user.role === ROLES.ADMIN || req.user.role === ROLES.HR)
+    );
+  }
+
   public async punch(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const user = req.user!;
-      if (user.role !== ROLES.EMPLOYEE || !user.employeeId) {
-        throw new AppError('Only employees can record their own punches.', 403);
+      if (!this.isSelfServicePortalUser(req)) {
+        throw new AppError('Only users with an employee profile can record their own punches.', 403);
       }
-      const record = await attendanceService.punch(user.employeeId, user.userId, req.body?.event, req.ip, req.body?.date);
+      const record = await attendanceService.punch(user.employeeId!, user.userId, req.body?.event, req.ip, req.body?.date);
       const message = {
         'morning-in': 'Morning Clock-In completed successfully.',
         'afternoon-in': 'Afternoon Clock-In completed successfully.',
@@ -27,7 +34,7 @@ export class AttendanceController {
 
   public async clockIn(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      if (req.user!.role === ROLES.EMPLOYEE) {
+      if (this.isSelfServicePortalUser(req)) {
         const record = await attendanceService.punch(req.user!.employeeId!, req.user!.userId, 'morning-in', req.ip, req.body?.date, req.body?.notes);
         sendSuccess(res, record, 'Morning Clock-In completed successfully.', 201);
         return;
@@ -46,7 +53,7 @@ export class AttendanceController {
 
   public async clockOut(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      if (req.user!.role === ROLES.EMPLOYEE) {
+      if (this.isSelfServicePortalUser(req)) {
         const record = await attendanceService.punch(req.user!.employeeId!, req.user!.userId, 'evening-out', req.ip, req.body?.date, req.body?.notes);
         sendSuccess(res, record, 'Attendance completed successfully.');
         return;
