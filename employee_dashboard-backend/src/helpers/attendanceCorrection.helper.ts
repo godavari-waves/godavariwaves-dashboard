@@ -10,12 +10,27 @@ export const getCorrectionTimingWindows = (timing: {
   morning_clock_out_start: string; morning_clock_out_end: string;
   afternoon_clock_in_start: string; afternoon_clock_in_end: string;
   afternoon_clock_out_start: string; afternoon_clock_out_end: string;
-}): CorrectionTimingWindows => ({
-  morningClockIn: { start: timing.morning_clock_in_start, end: timing.morning_clock_in_end },
-  afternoonClockIn: { start: timing.morning_clock_out_start, end: timing.morning_clock_out_end },
-  afternoonClockOut: { start: timing.afternoon_clock_in_start, end: timing.afternoon_clock_in_end },
-  eveningClockOut: { start: timing.afternoon_clock_out_start, end: timing.afternoon_clock_out_end },
-});
+}): CorrectionTimingWindows => {
+  // The database keeps the later effective punch windows under legacy column
+  // names. Normalize them once here so the API/UI names never get swapped.
+  const morningClockIn = {
+    start: timing.morning_clock_in_start,
+    end: timing.morning_clock_in_end,
+  };
+  const afternoonClockIn = {
+    start: timing.morning_clock_out_start,
+    end: timing.morning_clock_out_end,
+  };
+  const afternoonClockOut = {
+    start: timing.afternoon_clock_in_start,
+    end: timing.afternoon_clock_in_end,
+  };
+  const eveningClockOut = {
+    start: timing.afternoon_clock_out_start,
+    end: timing.afternoon_clock_out_end,
+  };
+  return { morningClockIn, afternoonClockIn, afternoonClockOut, eveningClockOut };
+};
 
 const minutes = (value: string): number => {
   const parsed = toTime24HHMMSS(value);
