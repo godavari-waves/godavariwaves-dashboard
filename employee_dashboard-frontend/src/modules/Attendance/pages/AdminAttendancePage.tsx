@@ -263,27 +263,40 @@ const AttendanceDrawer: React.FC<AttendanceDrawerProps> = ({ row, mode, onClose,
 interface CorrectionModalProps {
   row: AttendanceRow;
   onClose: () => void;
-  onSave: (row: AttendanceRow, loginTime: string, logoutTime: string, reason: string) => void;
+  onSave: (row: AttendanceRow, times: { morningClockIn: string; afternoonClockIn: string; afternoonClockOut: string; eveningClockOut: string }, reason: string) => void;
 }
 
 const CorrectionModal: React.FC<CorrectionModalProps> = ({ row, onClose, onSave }) => {
-  const [loginTime, setLoginTime] = useState(toTimeInputHHMM(row.loginTime));
-  const [logoutTime, setLogoutTime] = useState(toTimeInputHHMM(row.logoutTime));
+  const [morningClockIn, setMorningClockIn] = useState(toTimeInputHHMM(row.loginTime));
+  const [afternoonClockIn, setAfternoonClockIn] = useState(toTimeInputHHMM(row.afternoonClockIn));
+  const [afternoonClockOut, setAfternoonClockOut] = useState(toTimeInputHHMM(row.afternoonClockOut));
+  const [eveningClockOut, setEveningClockOut] = useState(toTimeInputHHMM(row.logoutTime));
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!loginTime || !reason.trim()) {
-      setError('Enter the corrected login time and a reason.');
+    if (!reason.trim() || ![morningClockIn, afternoonClockIn, afternoonClockOut, eveningClockOut].some(Boolean)) {
+      setError('Enter at least one corrected attendance time and a reason.');
       return;
     }
-    if (logoutTime && logoutTime < loginTime) {
-      setError('Logout time cannot be earlier than login time.');
+    if (afternoonClockIn && !morningClockIn && row.shiftType !== 'Afternoon') {
+      setError('Morning Clock-In is required before Afternoon Clock-In.');
       return;
     }
-    onSave(row, loginTime, logoutTime, reason.trim());
+    if (afternoonClockOut && (!afternoonClockIn || afternoonClockOut < afternoonClockIn)) {
+      setError('Afternoon Clock-Out must follow Afternoon Clock-In.');
+      return;
+    }
+    if (eveningClockOut && (!afternoonClockOut || eveningClockOut < afternoonClockOut)) {
+      setError('Evening Clock-Out must follow Afternoon Clock-Out.');
+      return;
+    }
+    onSave(row, { morningClockIn, afternoonClockIn, afternoonClockOut, eveningClockOut }, reason.trim());
   };
+
+  const expected = (window?: { start: string; end: string }) =>
+    window ? `${formatTime12Hour(window.start, window.start)} - ${formatTime12Hour(window.end, window.end)}` : 'Branch timing unavailable';
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm">
@@ -299,12 +312,20 @@ const CorrectionModal: React.FC<CorrectionModalProps> = ({ row, onClose, onSave 
         </div>
         <div className="grid grid-cols-2 gap-3">
           <label className="text-xs font-semibold text-slate-700">
-            Login Time {loginTime ? <span className="ml-1 font-normal text-slate-500">({formatTime12Hour(loginTime, '')})</span> : null}
-            <input type="time" value={loginTime} onChange={(event) => setLoginTime(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            Morning Clock-In <span className="block font-normal text-slate-500">Expected: {expected(row.correctionTiming?.morningClockIn)}</span>
+            <input type="time" value={morningClockIn} onChange={(event) => setMorningClockIn(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
           </label>
           <label className="text-xs font-semibold text-slate-700">
-            Logout Time {logoutTime ? <span className="ml-1 font-normal text-slate-500">({formatTime12Hour(logoutTime, '')})</span> : null}
-            <input type="time" value={logoutTime} onChange={(event) => setLogoutTime(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            Afternoon Clock-In <span className="block font-normal text-slate-500">Expected: {expected(row.correctionTiming?.afternoonClockIn)}</span>
+            <input type="time" value={afternoonClockIn} onChange={(event) => setAfternoonClockIn(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+          </label>
+          <label className="text-xs font-semibold text-slate-700">
+            Afternoon Clock-Out <span className="block font-normal text-slate-500">Expected: {expected(row.correctionTiming?.afternoonClockOut)}</span>
+            <input type="time" value={afternoonClockOut} onChange={(event) => setAfternoonClockOut(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+          </label>
+          <label className="text-xs font-semibold text-slate-700">
+            Evening Clock-Out <span className="block font-normal text-slate-500">Expected: {expected(row.correctionTiming?.eveningClockOut)}</span>
+            <input type="time" value={eveningClockOut} onChange={(event) => setEveningClockOut(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
           </label>
         </div>
         <label className="block text-xs font-semibold text-slate-700">
@@ -601,8 +622,7 @@ export const AdminAttendancePage: React.FC = () => {
 
   const handleCorrectAttendance = async (
     row: AttendanceRow,
-    loginTime: string,
-    logoutTime: string,
+    times: { morningClockIn: string; afternoonClockIn: string; afternoonClockOut: string; eveningClockOut: string },
     reason: string
   ) => {
     try {
@@ -610,8 +630,10 @@ export const AdminAttendancePage: React.FC = () => {
       await apiClient.post('/attendance/admin/correct', {
         employee_id: Number(row.employee.id),
         date: row.date,
-        login_time: loginTime,
-        logout_time: logoutTime,
+        morning_clock_in: times.morningClockIn,
+        afternoon_clock_in: times.afternoonClockIn,
+        afternoon_clock_out: times.afternoonClockOut,
+        evening_clock_out: times.eveningClockOut,
         reason,
       });
 
@@ -619,8 +641,8 @@ export const AdminAttendancePage: React.FC = () => {
       attendanceService.correctAttendance(
         row.employee.id,
         row.date,
-        formatTime12Hour(loginTime, loginTime),
-        logoutTime ? formatTime12Hour(logoutTime, logoutTime) : '',
+        times.morningClockIn ? formatTime12Hour(times.morningClockIn, times.morningClockIn) : '',
+        times.eveningClockOut ? formatTime12Hour(times.eveningClockOut, times.eveningClockOut) : '',
         reason
       );
       await Promise.all([
@@ -920,7 +942,7 @@ export const AdminAttendancePage: React.FC = () => {
                   <div key={request.id} className="flex flex-col gap-3 rounded-xl border border-slate-200 p-3 sm:flex-row sm:items-center sm:justify-between">
                     <div>
                       <p className="text-xs font-bold text-slate-900">{employee ? `${employee.firstName} ${employee.lastName}` : request.employeeKey} · {request.date}</p>
-                      <p className="mt-1 text-[11px] text-slate-500">Login: {formatTime12Hour(request.loginTime, '—')} · Logout: {formatTime12Hour(request.logoutTime, '—')}</p>
+                      <p className="mt-1 text-[11px] text-slate-500">Morning: {formatTime12Hour(request.morningClockIn || request.loginTime, '—')} · Afternoon In: {formatTime12Hour(request.afternoonClockIn, '—')} · Afternoon Out: {formatTime12Hour(request.afternoonClockOut, '—')} · Evening: {formatTime12Hour(request.eveningClockOut || request.logoutTime, '—')}</p>
                       <p className="mt-1 text-[11px] text-slate-600">{request.reason}</p>
                     </div>
                     <div className="flex gap-2">

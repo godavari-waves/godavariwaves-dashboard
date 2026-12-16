@@ -8,6 +8,7 @@ import {
   EmployeeHistory,
   Department,
   User,
+  BranchTiming,
 } from '../models';
 import { AppError } from '../utils/appError.util';
 import {
@@ -27,6 +28,7 @@ import auditLogService from './auditLog.service';
 import attendanceService from './attendance.service';
 import { OFFICE_POLICY } from '../constants/officePolicy.constants';
 import emitHrmsSync from '../utils/syncEmitter.util';
+import { CorrectionEventTimes, getCorrectionTimingWindows, validateCorrectionTimes } from '../helpers/attendanceCorrection.helper';
 
 export class AttendanceCorrectionService {
   private async resolveAdminName(adminUserId: number): Promise<string> {
@@ -48,7 +50,31 @@ export class AttendanceCorrectionService {
       requested_login_time: plain.requested_login_time ? formatTime12Hour(plain.requested_login_time) : '-',
       existing_logout_time: normalize(plain.existing_logout_time),
       requested_logout_time: plain.requested_logout_time ? formatTime12Hour(plain.requested_logout_time) : '-',
+      existing_morning_clock_in: normalize(plain.existing_morning_clock_in),
+      requested_morning_clock_in: plain.requested_morning_clock_in ? formatTime12Hour(plain.requested_morning_clock_in) : '-',
+      existing_afternoon_clock_in: normalize(plain.existing_afternoon_clock_in),
+      requested_afternoon_clock_in: plain.requested_afternoon_clock_in ? formatTime12Hour(plain.requested_afternoon_clock_in) : '-',
+      existing_afternoon_clock_out: normalize(plain.existing_afternoon_clock_out),
+      requested_afternoon_clock_out: plain.requested_afternoon_clock_out ? formatTime12Hour(plain.requested_afternoon_clock_out) : '-',
+      existing_evening_clock_out: normalize(plain.existing_evening_clock_out),
+      requested_evening_clock_out: plain.requested_evening_clock_out ? formatTime12Hour(plain.requested_evening_clock_out) : '-',
       reviewed_at_formatted: formatDateTime12Hour(plain.reviewed_at),
+    };
+  }
+
+  private parseEventDate(date: string, value?: string | null): Date | null {
+    if (!value) return null;
+    const parsed = toTime24HHMMSS(value);
+    if (!parsed) throw new AppError('Invalid attendance event time format.', 422);
+    return new Date(`${date}T${parsed}+05:30`);
+  }
+
+  private eventTimes(date: string, attendance: Attendance | null): CorrectionEventTimes {
+    return {
+      morningClockIn: attendance?.clock_in || null,
+      afternoonClockIn: attendance?.afternoon_clock_in || null,
+      afternoonClockOut: attendance?.afternoon_clock_out || null,
+      eveningClockOut: attendance?.clock_out || null,
     };
   }
 
@@ -57,25 +83,17 @@ export class AttendanceCorrectionService {
     userId: number,
     dto: {
       attendance_date: string;
-      requested_login_time: string;
-      requested_logout_time: string;
+      requested_login_time?: string;
+      requested_logout_time?: string;
+      requested_morning_clock_in?: string;
+      requested_afternoon_clock_in?: string;
+      requested_afternoon_clock_out?: string;
+      requested_evening_clock_out?: string;
       reason: string;
     }
   ) {
-    if (!dto.attendance_date || !dto.requested_login_time || !dto.requested_logout_time || !dto.reason?.trim()) {
-      throw new AppError('Attendance date, requested login/logout times, and reason are required.', 400);
-    }
-
-    const reqLogin24 = toTime24HHMMSS(dto.requested_login_time);
-    const reqLogout24 = toTime24HHMMSS(dto.requested_logout_time);
-    if (!reqLogin24 || !reqLogout24) {
-      throw new AppError('Invalid requested login or logout time format.', 400);
-    }
-
-    const loginDt = new Date(`${dto.attendance_date}T${reqLogin24}+05:30`);
-    const logoutDt = new Date(`${dto.attendance_date}T${reqLogout24}+05:30`);
-    if (isNaN(loginDt.getTime()) || isNaN(logoutDt.getTime()) || logoutDt <= loginDt) {
-      throw new AppError('Requested logout time must be after requested login time.', 400);
+    if (!dto.attendance_date || !dto.reason?.trim()) {
+      throw new AppError('Attendance date, at least one corrected event, and reason are required.', 400);
     }
 
     const existingPending = await AttendanceCorrection.findOne({
@@ -89,8 +107,23 @@ export class AttendanceCorrectionService {
       where: { employee_id: employeeId, date: dto.attendance_date },
     });
 
-    const requestedLogin12 = formatTime12Hour(reqLogin24);
-    const requestedLogout12 = formatTime12Hour(reqLogout24);
+    const employee = await Employee.findByPk(employeeId, { attributes: ['id', 'branch_id'] });
+    const branchTiming = employee?.branch_id
+      ? await BranchTiming.findOne({ where: { branch_id: employee.branch_id } })
+      : null;
+    if (!branchTiming) throw new AppError('Branch office timing is not configured for this employee.', 422);
+    const requestedTimes: CorrectionEventTimes = {
+      morningClockIn: this.parseEventDate(dto.attendance_date, dto.requested_morning_clock_in || dto.requested_login_time),
+      afternoonClockIn: this.parseEventDate(dto.attendance_date, dto.requested_afternoon_clock_in),
+      afternoonClockOut: this.parseEventDate(dto.attendance_date, dto.requested_afternoon_clock_out),
+      eveningClockOut: this.parseEventDate(dto.attendance_date, dto.requested_evening_clock_out || dto.requested_logout_time),
+    };
+    if (!Object.values(requestedTimes).some(Boolean)) throw new AppError('At least one corrected event is required.', 400);
+    validateCorrectionTimes(requestedTimes, getCorrectionTimingWindows(branchTiming), attendance?.shift_type === 'Afternoon');
+
+    const requestedLogin12 = requestedTimes.morningClockIn ? formatTime12Hour(requestedTimes.morningClockIn) : null;
+    const requestedLogout12 = requestedTimes.eveningClockOut ? formatTime12Hour(requestedTimes.eveningClockOut) : null;
+    const existingTimes = this.eventTimes(dto.attendance_date, attendance);
 
     const correction = await AttendanceCorrection.create({
       employee_id: employeeId,
@@ -100,6 +133,14 @@ export class AttendanceCorrectionService {
       requested_login_time: requestedLogin12,
       existing_logout_time: attendance?.clock_out ? formatTime12Hour(attendance.clock_out) : 'Not Recorded',
       requested_logout_time: requestedLogout12,
+      existing_morning_clock_in: existingTimes.morningClockIn ? formatTime12Hour(existingTimes.morningClockIn) : 'Not Recorded',
+      requested_morning_clock_in: requestedLogin12,
+      existing_afternoon_clock_in: existingTimes.afternoonClockIn ? formatTime12Hour(existingTimes.afternoonClockIn) : 'Not Recorded',
+      requested_afternoon_clock_in: requestedTimes.afternoonClockIn ? formatTime12Hour(requestedTimes.afternoonClockIn) : null,
+      existing_afternoon_clock_out: existingTimes.afternoonClockOut ? formatTime12Hour(existingTimes.afternoonClockOut) : 'Not Recorded',
+      requested_afternoon_clock_out: requestedTimes.afternoonClockOut ? formatTime12Hour(requestedTimes.afternoonClockOut) : null,
+      existing_evening_clock_out: existingTimes.eveningClockOut ? formatTime12Hour(existingTimes.eveningClockOut) : 'Not Recorded',
+      requested_evening_clock_out: requestedLogout12,
       reason: dto.reason.trim(),
       status: 'Pending',
     });
@@ -187,6 +228,10 @@ export class AttendanceCorrectionService {
 
     const adminName = await this.resolveAdminName(adminUserId);
     const policy = await attendanceService.getOfficePolicySettings(targetEmp?.branch_id ?? null);
+    const branchTiming = targetEmp?.branch_id
+      ? await BranchTiming.findOne({ where: { branch_id: targetEmp.branch_id } })
+      : null;
+    if (!branchTiming) throw new AppError('Branch office timing is not configured for this employee.', 422);
     let approvalMeta: Record<string, unknown> = {};
 
     await sequelize.transaction(async (t) => {
@@ -197,23 +242,26 @@ export class AttendanceCorrectionService {
       correction.rejection_reason = action === 'Rejected' ? rejectionReason!.trim() : null;
 
       if (action === 'Approved') {
-        const loginTime24 = toTime24HHMMSS(correction.requested_login_time);
-        const logoutTime24 = toTime24HHMMSS(correction.requested_logout_time);
-        if (!loginTime24 || !logoutTime24) {
-          throw new AppError('Invalid requested login or logout time format.', 400);
-        }
-
-        const loginDt = new Date(`${correction.attendance_date}T${loginTime24}+05:30`);
-        const logoutDt = new Date(`${correction.attendance_date}T${logoutTime24}+05:30`);
-
-        if (isNaN(loginDt.getTime()) || isNaN(logoutDt.getTime()) || logoutDt <= loginDt) {
-          throw new AppError('Requested logout time must be after requested login time.', 400);
-        }
-
-        const lateMinutes = calculateLateMinutes(loginDt, policy.startTime);
+        const existingRows = await Attendance.findAll({
+          where: { employee_id: correction.employee_id, date: correction.attendance_date },
+          order: [['id', 'ASC']],
+          transaction: t,
+        });
+        const attendanceBefore = existingRows[0] || null;
+        const correctedTimes: CorrectionEventTimes = {
+          morningClockIn: this.parseEventDate(correction.attendance_date, correction.requested_morning_clock_in || correction.requested_login_time) || attendanceBefore?.clock_in || null,
+          afternoonClockIn: this.parseEventDate(correction.attendance_date, correction.requested_afternoon_clock_in) || attendanceBefore?.afternoon_clock_in || null,
+          afternoonClockOut: this.parseEventDate(correction.attendance_date, correction.requested_afternoon_clock_out) || attendanceBefore?.afternoon_clock_out || null,
+          eveningClockOut: this.parseEventDate(correction.attendance_date, correction.requested_evening_clock_out || correction.requested_logout_time) || attendanceBefore?.clock_out || null,
+        };
+        validateCorrectionTimes(correctedTimes, getCorrectionTimingWindows(branchTiming), attendanceBefore?.shift_type === 'Afternoon');
+        const startTime = correctedTimes.morningClockIn || correctedTimes.afternoonClockIn;
+        const endTime = correctedTimes.eveningClockOut;
+        if (!startTime || !endTime || endTime <= startTime) throw new AppError('Attendance correction must have a valid start and evening end time.', 422);
+        const lateMinutes = correctedTimes.morningClockIn ? calculateLateMinutes(correctedTimes.morningClockIn, policy.startTime) : 0;
         const lateDuration = formatLateDuration(lateMinutes);
-        const { workingMinutes, workingHours } = calculateWorkingDuration(loginDt, logoutDt);
-        const status = determineAttendanceStatus(
+        const { workingMinutes, workingHours } = calculateWorkingDuration(startTime, endTime);
+        const calculatedStatus = determineAttendanceStatus(
           lateMinutes,
           workingHours,
           policy.halfDayHours,
@@ -221,12 +269,8 @@ export class AttendanceCorrectionService {
           policy.fullDayHours,
           workingMinutes
         );
-
-        const existingRows = await Attendance.findAll({
-          where: { employee_id: correction.employee_id, date: correction.attendance_date },
-          order: [['id', 'ASC']],
-          transaction: t,
-        });
+        const shiftType = correctedTimes.morningClockIn ? 'Morning' : 'Afternoon';
+        const status = correctedTimes.morningClockIn ? calculatedStatus : 'Present (Afternoon Shift)';
 
         let attendance = existingRows[0] || null;
         const oldState = attendance ? attendance.toJSON() : null;
@@ -241,13 +285,17 @@ export class AttendanceCorrectionService {
           : correction.existing_logout_time && correction.existing_logout_time !== 'Not Recorded'
           ? formatTime12Hour(correction.existing_logout_time)
           : 'Not Recorded';
-        const correctedClockIn12 = formatTime12Hour(loginDt);
-        const correctedClockOut12 = formatTime12Hour(logoutDt);
+        const correctedClockIn12 = correctedTimes.morningClockIn ? formatTime12Hour(correctedTimes.morningClockIn) : 'Not Recorded';
+        const correctedClockOut12 = correctedTimes.eveningClockOut ? formatTime12Hour(correctedTimes.eveningClockOut) : 'Not Recorded';
         const approvedAt12 = formatDateTime12Hour(reviewedAt);
 
         if (attendance) {
-          attendance.clock_in = loginDt;
-          attendance.clock_out = logoutDt;
+          attendance.clock_in = correctedTimes.morningClockIn;
+          attendance.afternoon_clock_in = correctedTimes.afternoonClockIn;
+          attendance.afternoon_clock_out = correctedTimes.afternoonClockOut;
+          attendance.clock_out = correctedTimes.eveningClockOut;
+          attendance.four_punch_day = Boolean(correctedTimes.morningClockIn && correctedTimes.afternoonClockIn && correctedTimes.afternoonClockOut && correctedTimes.eveningClockOut);
+          attendance.shift_type = shiftType;
           attendance.working_minutes = workingMinutes;
           attendance.working_hours = workingHours;
           attendance.late_minutes = lateMinutes;
@@ -261,8 +309,12 @@ export class AttendanceCorrectionService {
             {
               employee_id: correction.employee_id,
               date: correction.attendance_date,
-              clock_in: loginDt,
-              clock_out: logoutDt,
+              clock_in: correctedTimes.morningClockIn,
+              afternoon_clock_in: correctedTimes.afternoonClockIn,
+              afternoon_clock_out: correctedTimes.afternoonClockOut,
+              clock_out: correctedTimes.eveningClockOut,
+              four_punch_day: Boolean(correctedTimes.morningClockIn && correctedTimes.afternoonClockIn && correctedTimes.afternoonClockOut && correctedTimes.eveningClockOut),
+              shift_type: shiftType,
               working_minutes: workingMinutes,
               working_hours: workingHours,
               late_minutes: lateMinutes,
@@ -291,6 +343,10 @@ export class AttendanceCorrectionService {
         correction.existing_logout_time = originalClockOut12;
         correction.requested_login_time = correctedClockIn12;
         correction.requested_logout_time = correctedClockOut12;
+        correction.requested_morning_clock_in = correctedClockIn12;
+        correction.requested_afternoon_clock_in = correctedTimes.afternoonClockIn ? formatTime12Hour(correctedTimes.afternoonClockIn) : null;
+        correction.requested_afternoon_clock_out = correctedTimes.afternoonClockOut ? formatTime12Hour(correctedTimes.afternoonClockOut) : null;
+        correction.requested_evening_clock_out = correctedClockOut12;
         await correction.save({ transaction: t });
 
         approvalMeta = {

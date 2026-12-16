@@ -45,6 +45,7 @@ import { OFFICE_POLICY } from '../constants/officePolicy.constants';
 import auditLogService from './auditLog.service';
 import notificationService from './notification.service';
 import emitHrmsSync from '../utils/syncEmitter.util';
+import { CorrectionEventTimes, getCorrectionTimingWindows, validateCorrectionTimes } from '../helpers/attendanceCorrection.helper';
 
 export class AttendanceService {
   public async punch(employeeId: number, userId: number, event: unknown, ipAddress?: string, date?: unknown, notes?: string) {
@@ -772,11 +773,15 @@ export class AttendanceService {
       date: string;
       loginTime?: string | null;
       logoutTime?: string | null;
+      morningClockIn?: string | null;
+      afternoonClockIn?: string | null;
+      afternoonClockOut?: string | null;
+      eveningClockOut?: string | null;
       reason: string;
     },
     branchIdScope?: number | null
   ) {
-    const { employeeId, date, loginTime, logoutTime, reason } = data;
+    const { employeeId, date, loginTime, logoutTime, morningClockIn, afternoonClockIn, afternoonClockOut, eveningClockOut, reason } = data;
     if (!employeeId || !date) {
       throw new AppError('Employee ID and date are required.', 400);
     }
@@ -787,32 +792,33 @@ export class AttendanceService {
       throw new AppError('Forbidden: Cannot modify attendance for an employee from another branch.', 403);
     }
 
-    let clockIn: Date | null = null;
-    let clockOut: Date | null = null;
-
-    if (loginTime) {
-      const cleanTime = toTime24HHMMSS(loginTime);
-      if (!cleanTime) throw new AppError('Invalid login time format.', 400);
-      clockIn = new Date(`${date}T${cleanTime}+05:30`);
-      if (isNaN(clockIn.getTime())) throw new AppError('Invalid login time format.', 400);
-    }
-
-    if (logoutTime) {
-      const cleanTime = toTime24HHMMSS(logoutTime);
-      if (!cleanTime) throw new AppError('Invalid logout time format.', 400);
-      clockOut = new Date(`${date}T${cleanTime}+05:30`);
-      if (isNaN(clockOut.getTime())) throw new AppError('Invalid logout time format.', 400);
-    }
-
-    if (clockIn && clockOut && clockOut <= clockIn) {
-      throw new AppError('Logout time must be after login time.', 400);
-    }
+    const parseTime = (value?: string | null): Date | null => {
+      if (!value) return null;
+      const cleanTime = toTime24HHMMSS(value);
+      if (!cleanTime) throw new AppError('Invalid attendance event time format.', 400);
+      const parsed = new Date(`${date}T${cleanTime}+05:30`);
+      if (isNaN(parsed.getTime())) throw new AppError('Invalid attendance event time format.', 400);
+      return parsed;
+    };
 
     const policy = await this.getOfficePolicySettings(employee.branch_id ?? null);
+    const branchTiming = employee.branch_id ? await BranchTiming.findOne({ where: { branch_id: employee.branch_id } }) : null;
+    if (!branchTiming) throw new AppError('Branch office timing is not configured for this employee.', 422);
+    const existingRows = await Attendance.findAll({ where: { employee_id: employeeId, date }, order: [['id', 'ASC']] });
+    const existing = existingRows[0] || null;
+    const times: CorrectionEventTimes = {
+      morningClockIn: parseTime(morningClockIn || loginTime) || existing?.clock_in || null,
+      afternoonClockIn: parseTime(afternoonClockIn) || existing?.afternoon_clock_in || null,
+      afternoonClockOut: parseTime(afternoonClockOut) || existing?.afternoon_clock_out || null,
+      eveningClockOut: parseTime(eveningClockOut || logoutTime) || existing?.clock_out || null,
+    };
+    validateCorrectionTimes(times, getCorrectionTimingWindows(branchTiming), existing?.shift_type === 'Afternoon');
+    const clockIn = times.morningClockIn || times.afternoonClockIn;
+    const clockOut = times.eveningClockOut;
     let lateMinutes = 0;
     let workingMinutes = 0;
     let workingHours = 0;
-    let status: 'Present' | 'Late' | 'Half Day' | 'Absent' = 'Absent';
+    let status: 'Present' | 'Present (Afternoon Shift)' | 'Late' | 'Half Day' | 'Absent' = 'Absent';
 
     if (clockIn) {
       lateMinutes = calculateLateMinutes(clockIn, policy.startTime);
@@ -834,16 +840,16 @@ export class AttendanceService {
     }
 
     const lateDuration = formatLateDuration(lateMinutes);
-    const existingRows = await Attendance.findAll({
-      where: { employee_id: employeeId, date },
-      order: [['id', 'ASC']],
-    });
     let record = existingRows[0] || null;
     const oldState = record ? record.toJSON() : null;
 
     if (record) {
       record.clock_in = clockIn;
+      record.afternoon_clock_in = times.afternoonClockIn;
+      record.afternoon_clock_out = times.afternoonClockOut;
       record.clock_out = clockOut;
+      record.shift_type = times.morningClockIn ? 'Morning' : 'Afternoon';
+      if (!times.morningClockIn) status = 'Present (Afternoon Shift)';
       record.late_minutes = lateMinutes;
       record.late_duration = lateDuration;
       record.working_minutes = workingMinutes;
@@ -858,7 +864,10 @@ export class AttendanceService {
         employee_id: employeeId,
         date,
         clock_in: clockIn,
+        afternoon_clock_in: times.afternoonClockIn,
+        afternoon_clock_out: times.afternoonClockOut,
         clock_out: clockOut,
+        shift_type: times.morningClockIn ? 'Morning' : 'Afternoon',
         late_minutes: lateMinutes,
         late_duration: lateDuration,
         working_minutes: workingMinutes,
@@ -1084,6 +1093,13 @@ export class AttendanceService {
       logoutTime: string | null;
       afternoonClockIn: string | null;
       afternoonClockOut: string | null;
+      shiftType?: 'Morning' | 'Afternoon';
+      correctionTiming?: {
+        morningClockIn: { start: string; end: string };
+        afternoonClockIn: { start: string; end: string };
+        afternoonClockOut: { start: string; end: string };
+        eveningClockOut: { start: string; end: string };
+      } | null;
       workingMinutes: number;
       workingHoursText: string;
       workingTimerStartedAt: string | null;
@@ -1211,6 +1227,8 @@ export class AttendanceService {
           logoutTime,
           afternoonClockIn: rec?.afternoon_clock_in ? formatTime12Hour(rec.afternoon_clock_in) : null,
           afternoonClockOut: rec?.afternoon_clock_out ? formatTime12Hour(rec.afternoon_clock_out) : null,
+          shiftType: rec?.shift_type || (rec?.clock_in ? 'Morning' : rec?.afternoon_clock_in ? 'Afternoon' : undefined),
+          correctionTiming: empBt ? getCorrectionTimingWindows(empBt) : null,
           workingMinutes,
           workingHoursText,
           workingTimerStartedAt,

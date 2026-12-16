@@ -2,6 +2,7 @@ import { Employee } from '../../Employee/types/employee.types';
 
 export type AttendanceStatus =
   | 'Present'
+  | 'Present (Afternoon Shift)'
   | 'Late'
   | 'Half Day'
   | 'On Leave'
@@ -39,6 +40,13 @@ export interface AttendanceRecord {
 }
 
 export interface AttendanceRow {
+  shiftType?: 'Morning' | 'Afternoon';
+  correctionTiming?: {
+    morningClockIn: { start: string; end: string };
+    afternoonClockIn: { start: string; end: string };
+    afternoonClockOut: { start: string; end: string };
+    eveningClockOut: { start: string; end: string };
+  } | null;
   afternoonClockIn?: string | null;
   afternoonClockOut?: string | null;
   employee: Employee;
@@ -102,6 +110,10 @@ export interface AttendanceCorrectionRequest {
   date: string;
   loginTime: string | null;
   logoutTime: string | null;
+  morningClockIn?: string | null;
+  afternoonClockIn?: string | null;
+  afternoonClockOut?: string | null;
+  eveningClockOut?: string | null;
   reason: string;
   status: CorrectionStatus;
   submittedAt: string;
