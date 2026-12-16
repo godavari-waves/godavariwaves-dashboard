@@ -8,6 +8,7 @@ export interface AttendanceAttributes {
   clock_out?: Date | null;
   afternoon_clock_in?: Date | null;
   afternoon_clock_out?: Date | null;
+  shift_type?: 'Morning' | 'Afternoon' | null;
   four_punch_day?: boolean;
   morning_session_seconds?: number | null;
   afternoon_session_seconds?: number | null;
@@ -15,7 +16,7 @@ export interface AttendanceAttributes {
   working_hours: number;
   late_minutes: number;
   late_duration: string;
-  status: 'Present' | 'Absent' | 'Late' | 'Half Day' | 'On Leave';
+  status: 'Present' | 'Present (Afternoon Shift)' | 'Absent' | 'Late' | 'Half Day' | 'On Leave';
   notes?: string | null;
   is_corrected: boolean;
   is_approved: boolean;
@@ -49,6 +50,7 @@ export class Attendance
   public clock_out?: Date | null;
   public afternoon_clock_in?: Date | null;
   public afternoon_clock_out?: Date | null;
+  public shift_type?: 'Morning' | 'Afternoon' | null;
   public four_punch_day?: boolean;
   public morning_session_seconds?: number | null;
   public afternoon_session_seconds?: number | null;
@@ -56,7 +58,7 @@ export class Attendance
   public working_hours!: number;
   public late_minutes!: number;
   public late_duration!: string;
-  public status!: 'Present' | 'Absent' | 'Late' | 'Half Day' | 'On Leave';
+  public status!: 'Present' | 'Present (Afternoon Shift)' | 'Absent' | 'Late' | 'Half Day' | 'On Leave';
   public notes?: string | null;
   public is_corrected!: boolean;
   public is_approved!: boolean;
@@ -73,6 +75,7 @@ export class Attendance
         clock_out: { type: DataTypes.DATE, allowNull: true },
         afternoon_clock_in: { type: DataTypes.DATE, allowNull: true },
         afternoon_clock_out: { type: DataTypes.DATE, allowNull: true },
+        shift_type: { type: DataTypes.ENUM('Morning', 'Afternoon'), allowNull: true },
         four_punch_day: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
         morning_session_seconds: { type: DataTypes.INTEGER.UNSIGNED, allowNull: true },
         afternoon_session_seconds: { type: DataTypes.INTEGER.UNSIGNED, allowNull: true },
@@ -81,7 +84,7 @@ export class Attendance
         late_minutes: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
         late_duration: { type: DataTypes.STRING(64), allowNull: false, defaultValue: '0 Minutes' },
         status: {
-          type: DataTypes.ENUM('Present', 'Absent', 'Late', 'Half Day', 'On Leave'),
+          type: DataTypes.ENUM('Present', 'Present (Afternoon Shift)', 'Absent', 'Late', 'Half Day', 'On Leave'),
           allowNull: false,
           defaultValue: 'Present',
         },

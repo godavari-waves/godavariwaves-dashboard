@@ -207,6 +207,10 @@ class AttendanceService {
         logoutTime: c.requested_logout_time
           ? formatTime12Hour(c.requested_logout_time, c.requested_logout_time)
           : null,
+        morningClockIn: c.requested_morning_clock_in ? formatTime12Hour(c.requested_morning_clock_in, c.requested_morning_clock_in) : null,
+        afternoonClockIn: c.requested_afternoon_clock_in ? formatTime12Hour(c.requested_afternoon_clock_in, c.requested_afternoon_clock_in) : null,
+        afternoonClockOut: c.requested_afternoon_clock_out ? formatTime12Hour(c.requested_afternoon_clock_out, c.requested_afternoon_clock_out) : null,
+        eveningClockOut: c.requested_evening_clock_out ? formatTime12Hour(c.requested_evening_clock_out, c.requested_evening_clock_out) : null,
         reason: c.reason || '',
         status: c.status,
         submittedAt: c.createdAt || new Date().toISOString(),

@@ -228,6 +228,10 @@ export class AttendanceController {
           date: req.body.date,
           loginTime: req.body.login_time || req.body.loginTime,
           logoutTime: req.body.logout_time || req.body.logoutTime,
+          morningClockIn: req.body.morning_clock_in || req.body.morningClockIn,
+          afternoonClockIn: req.body.afternoon_clock_in || req.body.afternoonClockIn,
+          afternoonClockOut: req.body.afternoon_clock_out || req.body.afternoonClockOut,
+          eveningClockOut: req.body.evening_clock_out || req.body.eveningClockOut,
           reason: req.body.reason || 'Admin direct correction',
         },
         scope.branchId
