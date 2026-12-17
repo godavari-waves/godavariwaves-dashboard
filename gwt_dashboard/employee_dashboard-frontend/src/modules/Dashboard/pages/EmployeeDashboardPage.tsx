@@ -175,10 +175,10 @@ export const EmployeeDashboardPage: React.FC = () => {
   const timingWindow = (start?: string | null, end?: string | null): string =>
     start && end ? `${start}–${end}` : start || end || 'Timing unavailable';
   const punches = [
-    { event: 'morning-in', label: 'Morning Clock-In', opens: officeTiming?.office_start_time || '', display: morningClockInDisplay, time: data?.todayAttendance?.clock_in },
-    { event: 'afternoon-in', label: 'Afternoon Clock-In', opens: timingWindows?.afternoonClockIn.start || '', display: formatAttendanceTiming(timingWindows?.afternoonClockIn), time: data?.todayAttendance?.afternoon_clock_in },
-    { event: 'afternoon-out', label: 'Afternoon Clock-Out', opens: timingWindows?.afternoonClockOut.start || '', display: formatAttendanceTiming(timingWindows?.afternoonClockOut), time: data?.todayAttendance?.afternoon_clock_out },
-    { event: 'evening-out', label: 'Evening Clock-Out', opens: timingWindows?.eveningClockOut.start || '', display: formatAttendanceTiming(timingWindows?.eveningClockOut), time: data?.todayAttendance?.clock_out },
+    { event: 'morning-in', label: 'Morning Clock-In', opens: officeTiming?.office_start_time || '', closes: morningClockInDeadline || '', display: morningClockInDisplay, time: data?.todayAttendance?.clock_in },
+    { event: 'afternoon-in', label: 'Afternoon Clock-In', opens: timingWindows?.afternoonClockIn.start || '', closes: timingWindows?.afternoonClockIn.end || '', display: formatAttendanceTiming(timingWindows?.afternoonClockIn), time: data?.todayAttendance?.afternoon_clock_in },
+    { event: 'afternoon-out', label: 'Afternoon Clock-Out', opens: timingWindows?.afternoonClockOut.start || '', closes: timingWindows?.afternoonClockOut.end || '', display: formatAttendanceTiming(timingWindows?.afternoonClockOut), time: data?.todayAttendance?.afternoon_clock_out },
+    { event: 'evening-out', label: 'Evening Clock-Out', opens: timingWindows?.eveningClockOut.start || '', closes: timingWindows?.eveningClockOut.end || '', display: formatAttendanceTiming(timingWindows?.eveningClockOut), time: data?.todayAttendance?.clock_out },
   ];
   const afternoonStart = timingWindows?.afternoonClockIn.start || '';
   const afternoonFirstEligible = !data?.todayAttendance?.clock_in && Boolean(afternoonStart) && punchTime >= afternoonStart;
@@ -612,7 +612,7 @@ export const EmployeeDashboardPage: React.FC = () => {
                     </p>
                     <button
                       type="button"
-                      disabled={!data || !punch.opens || lastPunch?.event === 'evening-out' || nextPunch !== punch || punchTime < punch.opens ||
+                      disabled={!data || !punch.opens || !punch.closes || lastPunch?.event === 'evening-out' || nextPunch !== punch || punchTime < punch.opens || punchTime > punch.closes ||
                         clockLoading || isSubmittingWorkUpdate}
                       onClick={() => punch.event === 'evening-out' ? void handleClockOutClick() : void handleClockIn(punch.event)}
                       className="mt-2 w-full rounded-lg bg-blue-600 px-2 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-600"

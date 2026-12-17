@@ -16,6 +16,7 @@ import StatCard, { type StatCardTone } from '../components/StatCard';
 import { getAdminDashboardData } from '../services/dashboard.service';
 import employeeService from '../../Employee/services/employee.service';
 import type { DashboardMetrics } from '../types/dashboard.types';
+import type { BranchTimingInfo } from '../../../types/user.types';
 import { useLiveSync } from '../../../hooks/useLiveSync';
 import { DailyAttendanceOverview } from '../../Attendance/components/DailyAttendanceOverview';
 
@@ -24,6 +25,7 @@ function AdminDashboardPage() {
   const [dashboardMetrics, setDashboardMetrics] = useState<DashboardMetrics>(
     () => getAdminDashboardData().metrics
   );
+  const [officeTiming, setOfficeTiming] = useState<BranchTimingInfo | null>(null);
 
   const fetchLiveMetrics = useCallback(async () => {
     try {
@@ -32,6 +34,7 @@ function AdminDashboardPage() {
         employeeService.syncFromBackend().catch(() => {}),
       ]);
       const stats = res.data?.data?.stats;
+      setOfficeTiming(res.data?.data?.officeTiming || null);
       if (stats) {
         setDashboardMetrics({
           totalEmployees: Number(stats.totalEmployees || 0),
@@ -163,6 +166,31 @@ function AdminDashboardPage() {
             Dashboard Overview
           </h2>
         </div>
+
+        {officeTiming && (
+          <section className="rounded-2xl border border-blue-100 bg-blue-50/60 p-4" aria-label="Configured office attendance timings">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-blue-950">Branch attendance timings</h3>
+                <p className="text-xs text-blue-800/70">Live configuration from Super Admin · Grace period: {officeTiming.grace_period_minutes} minutes</p>
+              </div>
+              <span className="text-xs font-medium text-blue-800">Asia/Kolkata</span>
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+              {[
+                ['Morning Clock-In', officeTiming.morning_clock_in_start, officeTiming.morning_clock_in_end],
+                ['Afternoon Clock-In', officeTiming.morning_clock_out_start, officeTiming.morning_clock_out_end],
+                ['Afternoon Clock-Out', officeTiming.afternoon_clock_in_start, officeTiming.afternoon_clock_in_end],
+                ['Evening Clock-Out', officeTiming.afternoon_clock_out_start, officeTiming.afternoon_clock_out_end],
+              ].map(([label, start, end]) => (
+                <div key={label} className="rounded-xl border border-blue-100 bg-white/80 p-3">
+                  <p className="font-semibold text-slate-700">{label}</p>
+                  <p className="mt-1 font-bold text-blue-900">{start} – {end}</p>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* Section 1: Workforce & Attendance Overview (Modules 1-5) */}
         <section aria-labelledby="workforce-overview-heading" className="scroll-mt-24" id="workforce-overview">

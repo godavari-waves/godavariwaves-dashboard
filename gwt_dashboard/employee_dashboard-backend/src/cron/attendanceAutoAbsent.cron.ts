@@ -1,7 +1,7 @@
 import cron from 'node-cron';
 import { Op } from 'sequelize';
 import { Attendance, BranchTiming, Employee, EmployeeHistory, LeaveRequest, Holiday, Setting } from '../models';
-import { OFFICE_TIMEZONE, getOfficeDateParts, getTodayDateString, isWeekend, parseTimeToMinutes } from '../utils/dateUtils.util';
+import { formatTime12Hour, OFFICE_TIMEZONE, getOfficeDateParts, getTodayDateString, isWeekend, parseTimeToMinutes } from '../utils/dateUtils.util';
 import { logger } from '../utils/logger.util';
 import notificationService from '../services/notification.service';
 import auditLogService from '../services/auditLog.service';
@@ -21,7 +21,7 @@ const getWeekendDays = async (): Promise<number[]> => {
 };
 
 /**
- * Marks active employees as Absent if they have not clocked in by 11:00 AM on a working day,
+ * Marks active employees as Absent after their configured branch cutoff on a working day,
  * unless they have an approved leave, company holiday, weekend, or admin-approved correction.
  */
 export const runAutoAbsentCheck = async (): Promise<number> => {
@@ -51,6 +51,7 @@ export const runAutoAbsentCheck = async (): Promise<number> => {
 
     for (const emp of activeEmployees) {
       const bt = emp.branch_id ? timingByBranch.get(Number(emp.branch_id)) : undefined;
+      if (!bt) continue;
       let empWeekends = defaultWeekendDays;
       if (bt?.weekend_days) {
         try {
@@ -70,10 +71,11 @@ export const runAutoAbsentCheck = async (): Promise<number> => {
         continue;
       }
 
-      const absentCutoffStr = bt?.absent_time || '11:00';
+      const absentCutoffStr = bt.absent_time;
+      const absentCutoffDisplay = formatTime12Hour(absentCutoffStr);
       const absentCutoffMinutes = Math.max(
         parseTimeToMinutes(absentCutoffStr),
-        bt ? parseTimeToMinutes(bt.morning_clock_out_end) : 0
+        parseTimeToMinutes(bt.morning_clock_out_end)
       );
       if (nowMinutes < absentCutoffMinutes) {
         continue;
@@ -117,7 +119,7 @@ export const runAutoAbsentCheck = async (): Promise<number> => {
       if (existing) {
         if (!existing.clock_in && existing.status !== 'Absent') {
           existing.status = 'Absent';
-          existing.notes = 'Auto-marked Absent (Not clocked in by 11:00 AM)';
+          existing.notes = `Auto-marked Absent (Not clocked in by ${absentCutoffDisplay})`;
           await existing.save();
           newlyMarkedAbsent = true;
         }
@@ -131,7 +133,7 @@ export const runAutoAbsentCheck = async (): Promise<number> => {
           working_hours: 0,
           working_minutes: 0,
           late_minutes: 0,
-          notes: 'Auto-marked Absent (Not clocked in by 11:00 AM)',
+          notes: `Auto-marked Absent (Not clocked in by ${absentCutoffDisplay})`,
         });
         newlyMarkedAbsent = true;
       }
@@ -142,7 +144,7 @@ export const runAutoAbsentCheck = async (): Promise<number> => {
           employee_id: emp.id,
           event_type: 'AutoAbsent',
           title: 'Auto Absent Marked',
-          description: `Automatically marked Absent on ${today} (no Clock In before 11:00 AM).`,
+          description: `Automatically marked Absent on ${today} (no Clock In before ${absentCutoffDisplay}).`,
           new_value: 'Absent',
         });
 
@@ -151,7 +153,7 @@ export const runAutoAbsentCheck = async (): Promise<number> => {
             emp.id,
             'Attendance',
             'Auto Absent Marked',
-            `You were marked Absent for ${today} because no Clock In was recorded before 11:00 AM.`,
+            `You were marked Absent for ${today} because no Clock In was recorded before ${absentCutoffDisplay}.`,
             '/employee/attendance'
           ),
           notificationService.notifyAdmins(
@@ -188,13 +190,13 @@ export const runAutoAbsentCheck = async (): Promise<number> => {
 
 export const initAutoAbsentCron = () => {
   cron.schedule(
-    '*/15 11-18 * * 1-6',
+    '*/15 * * * *',
     async () => {
       await runAutoAbsentCheck();
     },
     { timezone: OFFICE_TIMEZONE }
   );
-  logger.info(`Auto-absent cron job scheduled (11:00 AM - 6:30 PM ${OFFICE_TIMEZONE}).`);
+  logger.info(`Auto-absent cron job scheduled every 15 minutes using branch cutoffs (${OFFICE_TIMEZONE}).`);
 };
 
 export default { runAutoAbsentCheck, initAutoAbsentCron };

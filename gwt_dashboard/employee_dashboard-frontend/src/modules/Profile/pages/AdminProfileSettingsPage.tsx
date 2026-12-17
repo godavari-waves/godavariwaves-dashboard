@@ -424,36 +424,36 @@ function AdminProfileSettingsPage() {
                     <div>
                       <span className="text-slate-400">Office Hours</span>
                       <p className="font-semibold text-slate-800 mt-0.5">
-                        {user.branch.timings?.office_start_time || '09:30'} – {user.branch.timings?.office_end_time || '18:30'}
+                        {user.branch.timings ? `${user.branch.timings.office_start_time} – ${user.branch.timings.office_end_time}` : 'Timing unavailable'}
                       </p>
                     </div>
                     <div>
                       <span className="text-slate-400">Grace / Late Mark</span>
                       <p className="font-semibold text-slate-800 mt-0.5">
-                        {user.branch.timings?.grace_period_minutes ?? 15} mins ({user.branch.timings?.late_mark_time || '09:45'})
+                        {user.branch.timings ? `${user.branch.timings.grace_period_minutes} mins (deadline derived from office start)` : 'Timing unavailable'}
                       </p>
                     </div>
                     <div>
                       <span className="text-slate-400">Morning Window</span>
                       <p className="font-semibold text-slate-800 mt-0.5">
-                        In: {user.branch.timings?.morning_clock_in_start || '09:00'}–{user.branch.timings?.morning_clock_in_end || '09:30'}
+                        {user.branch.timings ? `${user.branch.timings.morning_clock_in_start} – ${user.branch.timings.morning_clock_in_end}` : 'Timing unavailable'}
                       </p>
                     </div>
                     <div>
                       <span className="text-slate-400">Afternoon Window</span>
                       <p className="font-semibold text-slate-800 mt-0.5">
-                        In: {user.branch.timings?.afternoon_clock_in_start || '14:00'}–{user.branch.timings?.afternoon_clock_in_end || '14:15'}
+                        {user.branch.timings ? `${user.branch.timings.morning_clock_out_start} – ${user.branch.timings.morning_clock_out_end}` : 'Timing unavailable'}
                       </p>
                     </div>
                     <div>
                       <span className="text-slate-400">Half-Day Rule</span>
                       <p className="font-semibold text-slate-800 mt-0.5">
-                        &lt; {user.branch.timings?.half_day_hours ?? 4.5} hrs / {user.branch.timings?.half_day_time || '14:00'}
+                        &lt; {user.branch.timings?.half_day_hours ?? 'Timing unavailable'} hrs / {user.branch.timings?.half_day_time || 'Timing unavailable'}
                       </p>
                     </div>
                     <div>
                       <span className="text-slate-400">Auto-Absent Time</span>
-                      <p className="font-semibold text-slate-800 mt-0.5">{user.branch.timings?.absent_time || '11:00'}</p>
+                      <p className="font-semibold text-slate-800 mt-0.5">{user.branch.timings?.absent_time || 'Timing unavailable'}</p>
                     </div>
                   </div>
                 </div>

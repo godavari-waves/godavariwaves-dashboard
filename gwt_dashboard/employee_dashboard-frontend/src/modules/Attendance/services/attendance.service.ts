@@ -318,7 +318,7 @@ class AttendanceService {
           : row.status === 'Late'
           ? 'Employee Logged In Late'
           : 'Employee Marked Absent',
-        description: `${row.employee.firstName} ${row.employee.lastName} is ${lateAfter11 ? 'logged in after 11:00 AM' : row.status === 'Late' ? `late by ${formatLateDuration(row.lateMinutes)}` : 'absent'} on ${today}.`,
+        description: `${row.employee.firstName} ${row.employee.lastName} is ${lateAfter11 ? 'logged in after the configured branch cutoff' : row.status === 'Late' ? `late by ${formatLateDuration(row.lateMinutes)}` : 'absent'} on ${today}.`,
         category: 'attendance',
         priority: row.status === 'Absent' ? 'high' : 'medium',
         employeeName: `${row.employee.firstName} ${row.employee.lastName}`,

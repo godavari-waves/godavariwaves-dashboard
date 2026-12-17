@@ -8,22 +8,22 @@ import { extractApiError } from '../../../api/apiClient';
 import superAdminApi, { BranchItem } from '../../../services/superAdminApi.service';
 
 const defaultTimingForm = {
-  office_start_time: '09:30',
-  office_end_time: '18:30',
-  morning_clock_in_start: '09:00',
-  morning_clock_in_end: '09:30',
-  morning_clock_out_start: '13:00',
-  morning_clock_out_end: '13:30',
-  afternoon_clock_in_start: '14:00',
-  afternoon_clock_in_end: '14:15',
-  afternoon_clock_out_start: '18:00',
-  afternoon_clock_out_end: '18:30',
-  grace_period_minutes: 15,
-  late_mark_time: '09:45',
+  office_start_time: '',
+  office_end_time: '',
+  morning_clock_in_start: '',
+  morning_clock_in_end: '',
+  morning_clock_out_start: '',
+  morning_clock_out_end: '',
+  afternoon_clock_in_start: '',
+  afternoon_clock_in_end: '',
+  afternoon_clock_out_start: '',
+  afternoon_clock_out_end: '',
+  grace_period_minutes: 0,
+  late_mark_time: '',
   half_day_hours: 4.5,
   full_day_hours: 9.0,
-  half_day_time: '14:00',
-  absent_time: '11:00',
+  half_day_time: '',
+  absent_time: '',
   weekend_days: '[0,6]',
   holiday_rules: 'Company and branch holidays excluded from absent and leave deductions',
 };
@@ -277,36 +277,48 @@ export function SuperAdminBranchesPage() {
                   <div>
                     <span className="text-slate-400">Office Hours</span>
                     <p className="font-semibold text-slate-800">
-                      {b.timings?.office_start_time || '09:30'} – {b.timings?.office_end_time || '18:30'}
+                      {b.timings?.office_start_time || 'Timing unavailable'} – {b.timings?.office_end_time || 'Timing unavailable'}
                     </p>
                   </div>
                   <div>
-                    <span className="text-slate-400">Morning In</span>
+                    <span className="text-slate-400">Morning Clock-In</span>
                     <p className="font-semibold text-slate-800">
-                      {b.timings?.morning_clock_in_start || '09:00'} – {b.timings?.morning_clock_in_end || '09:30'}
+                      {b.timings?.morning_clock_in_start || 'Timing unavailable'} – {b.timings?.morning_clock_in_end || 'Timing unavailable'}
                     </p>
                   </div>
                   <div>
-                    <span className="text-slate-400">Afternoon In</span>
+                    <span className="text-slate-400">Afternoon Clock-In</span>
                     <p className="font-semibold text-slate-800">
-                      {b.timings?.afternoon_clock_in_start || '14:00'} – {b.timings?.afternoon_clock_in_end || '14:15'}
+                      {b.timings?.morning_clock_out_start || 'Timing unavailable'} – {b.timings?.morning_clock_out_end || 'Timing unavailable'}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Afternoon Clock-Out</span>
+                    <p className="font-semibold text-slate-800">
+                      {b.timings?.afternoon_clock_in_start || 'Timing unavailable'} – {b.timings?.afternoon_clock_in_end || 'Timing unavailable'}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Evening Clock-Out</span>
+                    <p className="font-semibold text-slate-800">
+                      {b.timings?.afternoon_clock_out_start || 'Timing unavailable'} – {b.timings?.afternoon_clock_out_end || 'Timing unavailable'}
                     </p>
                   </div>
                   <div>
                     <span className="text-slate-400">Grace / Late Mark</span>
                     <p className="font-semibold text-slate-800">
-                      {b.timings?.grace_period_minutes ?? 15} mins ({b.timings?.late_mark_time || '09:45'})
+                      {b.timings?.grace_period_minutes ?? 'Timing unavailable'} mins ({b.timings?.late_mark_time || 'Calculated from office start'})
                     </p>
                   </div>
                   <div>
                     <span className="text-slate-400">Half-Day Rule</span>
                     <p className="font-semibold text-slate-800">
-                      &lt; {b.timings?.half_day_hours ?? 4.5} hrs / {b.timings?.half_day_time || '14:00'}
+                      &lt; {b.timings?.half_day_hours ?? 'Timing unavailable'} hrs / {b.timings?.half_day_time || 'Timing unavailable'}
                     </p>
                   </div>
                   <div>
                     <span className="text-slate-400">Absent Cutoff</span>
-                    <p className="font-semibold text-slate-800">{b.timings?.absent_time || '11:00'}</p>
+                    <p className="font-semibold text-slate-800">{b.timings?.absent_time || 'Timing unavailable'}</p>
                   </div>
                 </div>
 
@@ -444,7 +456,6 @@ export function SuperAdminBranchesPage() {
                   {[
                     ['Office Start', 'office_start_time'],
                     ['Office End', 'office_end_time'],
-                    ['Late Mark Time', 'late_mark_time'],
                     ['Absent Time', 'absent_time'],
                     ['Morning In Start', 'morning_clock_in_start'],
                     ['Morning In End', 'morning_clock_in_end'],
@@ -459,6 +470,7 @@ export function SuperAdminBranchesPage() {
                       <label className="mb-1 block text-xs font-semibold text-slate-700">{label}</label>
                       <input
                         type="time"
+                        required
                         value={String((timingForm as any)[key] || '')}
                         onChange={(e) => setTimingForm({ ...timingForm, [key]: e.target.value })}
                         className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"

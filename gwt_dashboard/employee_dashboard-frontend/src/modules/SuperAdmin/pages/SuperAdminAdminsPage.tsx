@@ -65,18 +65,18 @@ export function SuperAdminAdminsPage() {
     state: '',
     country: 'India',
     timezone: 'Asia/Kolkata',
-    office_start_time: '09:30',
-    office_end_time: '18:30',
-    morning_clock_in_start: '09:00',
-    morning_clock_in_end: '09:30',
-    morning_clock_out_start: '13:00',
-    morning_clock_out_end: '13:30',
-    afternoon_clock_in_start: '14:00',
-    afternoon_clock_in_end: '14:15',
-    afternoon_clock_out_start: '18:00',
-    afternoon_clock_out_end: '18:30',
-    grace_period_minutes: 15,
-    late_mark_time: '09:45',
+    office_start_time: '',
+    office_end_time: '',
+    morning_clock_in_start: '',
+    morning_clock_in_end: '',
+    morning_clock_out_start: '',
+    morning_clock_out_end: '',
+    afternoon_clock_in_start: '',
+    afternoon_clock_in_end: '',
+    afternoon_clock_out_start: '',
+    afternoon_clock_out_end: '',
+    grace_period_minutes: 0,
+    late_mark_time: '',
     half_day_hours: 4.5,
   });
 
@@ -653,16 +653,20 @@ export function SuperAdminAdminsPage() {
                         {[
                           ['Office Start', 'office_start_time'],
                           ['Office End', 'office_end_time'],
-                          ['Late Mark Time', 'late_mark_time'],
-                          ['Morning In Start', 'morning_clock_in_start'],
-                          ['Morning In End', 'morning_clock_in_end'],
-                          ['Afternoon In Start', 'afternoon_clock_in_start'],
-                          ['Afternoon In End', 'afternoon_clock_in_end'],
+                          ['Morning Clock-In Start', 'morning_clock_in_start'],
+                          ['Morning Clock-In End', 'morning_clock_in_end'],
+                          ['Afternoon Clock-In Start', 'morning_clock_out_start'],
+                          ['Afternoon Clock-In End', 'morning_clock_out_end'],
+                          ['Afternoon Clock-Out Start', 'afternoon_clock_in_start'],
+                          ['Afternoon Clock-Out End', 'afternoon_clock_in_end'],
+                          ['Evening Clock-Out Start', 'afternoon_clock_out_start'],
+                          ['Evening Clock-Out End', 'afternoon_clock_out_end'],
                         ].map(([label, key]) => (
                           <div key={key}>
                             <label className="mb-1 block text-xs font-semibold text-slate-700">{label}</label>
                             <input
                               type="time"
+                              required
                               value={String((form as any)[key])}
                               onChange={(e) => setForm({ ...form, [key]: e.target.value })}
                               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"

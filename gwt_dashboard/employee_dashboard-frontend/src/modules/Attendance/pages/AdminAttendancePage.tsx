@@ -428,13 +428,13 @@ export const AdminAttendancePage: React.FC = () => {
         key: 'late',
         label: isSingleDay ? 'Late Employees' : 'Late Arrivals',
         count: summary?.late ?? 0,
-        description: 'Checked in after 9:45 AM',
+        description: 'Checked in after the configured grace period',
       },
       {
         key: 'absent',
         label: isSingleDay ? 'Absent Employees' : 'Absent Records',
         count: summary?.absent ?? 0,
-        description: 'No login by 11:00 AM',
+        description: 'No login by the configured branch cutoff',
       },
       {
         key: 'leave',

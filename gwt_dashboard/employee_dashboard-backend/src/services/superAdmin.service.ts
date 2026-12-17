@@ -37,24 +37,48 @@ export interface AdminAuditContext {
 
 export class SuperAdminService {
   private buildBranchTimingPayload(dto: Record<string, any>, branchId: number, actorUserId: number) {
+    const requiredTime = (key: string, alternateKey?: string): string => {
+      const value = dto[key] ?? (alternateKey ? dto[alternateKey] : undefined);
+      if (typeof value !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) {
+        throw new AppError(`A valid ${key.replace(/_/g, ' ')} is required.`, 422);
+      }
+      return value;
+    };
+    const officeStartTime = requiredTime('office_start_time', 'officeStartTime');
+    const officeEndTime = requiredTime('office_end_time', 'officeEndTime');
+    const morningClockInStart = requiredTime('morning_clock_in_start', 'morningClockInStart');
+    const morningClockInEnd = requiredTime('morning_clock_in_end', 'morningClockInEnd');
+    const afternoonClockInStart = requiredTime('morning_clock_out_start', 'afternoonClockInStart');
+    const afternoonClockInEnd = requiredTime('morning_clock_out_end', 'afternoonClockInEnd');
+    const afternoonClockOutStart = requiredTime('afternoon_clock_in_start', 'afternoonClockOutStart');
+    const afternoonClockOutEnd = requiredTime('afternoon_clock_in_end', 'afternoonClockOutEnd');
+    const eveningClockOutStart = requiredTime('afternoon_clock_out_start', 'eveningClockOutStart');
+    const eveningClockOutEnd = requiredTime('afternoon_clock_out_end', 'eveningClockOutEnd');
+    const gracePeriodMinutes = Number(dto.grace_period_minutes ?? dto.gracePeriodMinutes);
+    if (!Number.isInteger(gracePeriodMinutes) || gracePeriodMinutes < 0 || gracePeriodMinutes > 120) {
+      throw new AppError('Grace period must be a whole number between 0 and 120 minutes.', 422);
+    }
+    const officeStartMinutes = Number(officeStartTime.slice(0, 2)) * 60 + Number(officeStartTime.slice(3, 5));
+    const lateMarkMinutes = (officeStartMinutes + gracePeriodMinutes) % (24 * 60);
+    const calculatedLateMarkTime = `${String(Math.floor(lateMarkMinutes / 60)).padStart(2, '0')}:${String(lateMarkMinutes % 60).padStart(2, '0')}`;
     return {
       branch_id: branchId,
-      office_start_time: dto.office_start_time || dto.officeStartTime || '09:30',
-      office_end_time: dto.office_end_time || dto.officeEndTime || '18:30',
-      morning_clock_in_start: dto.morning_clock_in_start || dto.morningClockInStart || '09:00',
-      morning_clock_in_end: dto.morning_clock_in_end || dto.morningClockInEnd || dto.office_start_time || '09:30',
-      morning_clock_out_start: dto.morning_clock_out_start || dto.morningClockOutStart || '13:00',
-      morning_clock_out_end: dto.morning_clock_out_end || dto.morningClockOutEnd || '13:30',
-      afternoon_clock_in_start: dto.afternoon_clock_in_start || dto.afternoonClockInStart || '14:00',
-      afternoon_clock_in_end: dto.afternoon_clock_in_end || dto.afternoonClockInEnd || '14:15',
-      afternoon_clock_out_start: dto.afternoon_clock_out_start || dto.afternoonClockOutStart || '18:00',
-      afternoon_clock_out_end: dto.afternoon_clock_out_end || dto.afternoonClockOutEnd || dto.office_end_time || '18:30',
-      grace_period_minutes: Number(dto.grace_period_minutes ?? dto.gracePeriodMinutes ?? 15),
-      late_mark_time: dto.late_mark_time || dto.lateMarkTime || '09:45',
+      office_start_time: officeStartTime,
+      office_end_time: officeEndTime,
+      morning_clock_in_start: morningClockInStart,
+      morning_clock_in_end: morningClockInEnd,
+      morning_clock_out_start: afternoonClockInStart,
+      morning_clock_out_end: afternoonClockInEnd,
+      afternoon_clock_in_start: afternoonClockOutStart,
+      afternoon_clock_in_end: afternoonClockOutEnd,
+      afternoon_clock_out_start: eveningClockOutStart,
+      afternoon_clock_out_end: eveningClockOutEnd,
+      grace_period_minutes: gracePeriodMinutes,
+      late_mark_time: calculatedLateMarkTime,
       half_day_hours: Number(dto.half_day_hours ?? dto.halfDayHours ?? 4.5),
       full_day_hours: Number(dto.full_day_hours ?? dto.fullDayHours ?? 9.0),
-      half_day_time: dto.half_day_time || dto.halfDayTime || '14:00',
-      absent_time: dto.absent_time || dto.absentTime || '11:00',
+      half_day_time: dto.half_day_time || dto.halfDayTime || officeStartTime,
+      absent_time: dto.absent_time || dto.absentTime || officeStartTime,
       weekend_days:
         typeof dto.weekend_days === 'string'
           ? dto.weekend_days

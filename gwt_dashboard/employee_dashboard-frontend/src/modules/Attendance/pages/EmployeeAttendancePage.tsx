@@ -27,12 +27,13 @@ import {
   LoadingSpinner,
   EmptyState,
 } from '../../../components/common/UI';
-import { AttendanceRecord } from '../../../types/user.types';
+import { AttendanceRecord, BranchTimingInfo } from '../../../types/user.types';
 
 export const EmployeeAttendancePage: React.FC = () => {
   const { showToast } = useToast();
   const { user } = useAuth();
   const [todayRecord, setTodayRecord] = useState<AttendanceRecord | null>(null);
+  const [officeTiming, setOfficeTiming] = useState<BranchTimingInfo | null>(user?.branch?.timings || null);
   const [history, setHistory] = useState<AttendanceRecord[]>([]);
   const [monthlySummary, setMonthlySummary] = useState({
     present: 0,
@@ -60,14 +61,16 @@ export const EmployeeAttendancePage: React.FC = () => {
 
   const fetchAll = useCallback(async () => {
     try {
-      const [todayRes, monthlyRes, histRes] = await Promise.all([
+      const [todayRes, monthlyRes, histRes, dashboardRes] = await Promise.all([
         apiClient.get('/attendance/today'),
         apiClient.get(`/attendance/monthly?year=${year}&month=${month}`),
         apiClient.get(
           `/attendance/history?limit=31${statusFilter !== 'All' ? `&status=${encodeURIComponent(statusFilter)}` : ''}`
         ),
+        apiClient.get('/employees/dashboard/me'),
       ]);
       setTodayRecord(todayRes.data.data);
+      setOfficeTiming(dashboardRes.data?.data?.officeTiming || user?.branch?.timings || null);
       setMonthlySummary(monthlyRes.data.data.summary || {});
       setHistory(histRes.data.data.records || []);
     } catch (err) {
@@ -75,7 +78,7 @@ export const EmployeeAttendancePage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [year, month, statusFilter, showToast]);
+  }, [year, month, statusFilter, showToast, user]);
 
   useLiveSync(fetchAll);
 
@@ -168,7 +171,7 @@ export const EmployeeAttendancePage: React.FC = () => {
 
   const effectiveTodayLateMinutes =
     todayRecord?.clock_in && !todayRecord?.is_corrected && Number(todayRecord?.late_minutes || 0) === 0
-      ? calculateLateMinutesFromClockIn(todayRecord.clock_in, todayRecord.late_minutes, user?.branch?.timings?.office_start_time)
+      ? calculateLateMinutesFromClockIn(todayRecord.clock_in, todayRecord.late_minutes, officeTiming?.office_start_time)
       : Number(todayRecord?.late_minutes || 0);
   const todayLateDurationText =
     todayRecord?.late_duration && effectiveTodayLateMinutes === Number(todayRecord?.late_minutes || 0)
@@ -206,6 +209,31 @@ export const EmployeeAttendancePage: React.FC = () => {
               <span>Late Mark: {user.branch.timings?.late_mark_time || 'Timing unavailable'} (Grace {user.branch.timings?.grace_period_minutes ?? '—'}m)</span>
               <span>Manager: {user.employee?.reportingManagerName || 'Branch Admin'}</span>
             </div>
+          </div>
+        </Card>
+      )}
+
+      {officeTiming && (
+        <Card className="p-4 bg-white border-slate-200">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">Configured attendance timings</h2>
+              <p className="text-xs text-slate-500">Latest branch configuration from Super Admin · Grace period: {officeTiming.grace_period_minutes} minutes</p>
+            </div>
+            <span className="text-xs font-medium text-slate-500">Asia/Kolkata</span>
+          </div>
+          <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+            {[
+              ['Morning Clock-In', officeTiming.morning_clock_in_start, officeTiming.morning_clock_in_end],
+              ['Afternoon Clock-In', officeTiming.morning_clock_out_start, officeTiming.morning_clock_out_end],
+              ['Afternoon Clock-Out', officeTiming.afternoon_clock_in_start, officeTiming.afternoon_clock_in_end],
+              ['Evening Clock-Out', officeTiming.afternoon_clock_out_start, officeTiming.afternoon_clock_out_end],
+            ].map(([label, start, end]) => (
+              <div key={label} className="rounded-xl border border-slate-100 bg-slate-50 p-3">
+                <p className="font-semibold text-slate-700">{label}</p>
+                <p className="mt-1 font-bold text-slate-900">{start} – {end}</p>
+              </div>
+            ))}
           </div>
         </Card>
       )}

@@ -33,7 +33,7 @@ import {
 } from '../models';
 import { AppError } from '../utils/appError.util';
 import { hashPassword } from '../utils/password.util';
-import { getOfficeDateParts, getTodayDateString, isWeekend, OFFICE_TIMEZONE, parseTimeToMinutes } from '../utils/dateUtils.util';
+import { formatTime12Hour, getOfficeDateParts, getTodayDateString, isWeekend, OFFICE_TIMEZONE, parseTimeToMinutes } from '../utils/dateUtils.util';
 import { ADMIN_ROLES, ROLES } from '../constants/roles.constants';
 import {
   validateCompanyEmailFormat,
@@ -1123,11 +1123,14 @@ export class EmployeeService {
     const branchTiming = resolvedBranchId
       ? await BranchTiming.findOne({ where: { branch_id: resolvedBranchId } })
       : null;
-    const absentTimeStr = branchTiming?.absent_time || '11:00';
-    const absentMinutesThreshold = Math.max(
-      parseTimeToMinutes(absentTimeStr),
-      branchTiming ? parseTimeToMinutes(branchTiming.morning_clock_out_end) : 0
-    );
+    const absentTimeStr = branchTiming?.absent_time || null;
+    const absentTimeDisplay = absentTimeStr ? formatTime12Hour(absentTimeStr) : 'the configured branch cutoff';
+    const absentMinutesThreshold = branchTiming
+      ? Math.max(
+          absentTimeStr ? parseTimeToMinutes(absentTimeStr) : 0,
+          parseTimeToMinutes(branchTiming.morning_clock_out_end)
+        )
+      : Number.MAX_SAFE_INTEGER;
 
     // Ensure auto-absent rule is reflected using the employee's branch absent time
     let todayAttendance = await Attendance.findOne({ where: { employee_id: employeeId, date: today } });
@@ -1175,14 +1178,14 @@ export class EmployeeService {
             working_hours: 0,
             working_minutes: 0,
             late_minutes: 0,
-            notes: 'Auto-marked Absent (Not clocked in by 11:00 AM)',
+            notes: `Auto-marked Absent (Not clocked in by ${absentTimeDisplay})`,
           });
           const empForNotif = await Employee.findByPk(employeeId);
           await EmployeeHistory.create({
             employee_id: employeeId,
             event_type: 'AutoAbsent',
             title: 'Auto Absent Marked',
-            description: `Automatically marked Absent on ${today} (no Clock In before 11:00 AM).`,
+            description: `Automatically marked Absent on ${today} (no Clock In before ${absentTimeDisplay}).`,
             new_value: 'Absent',
           });
           await Promise.all([
@@ -1190,13 +1193,13 @@ export class EmployeeService {
               employeeId,
               'Attendance',
               'Auto Absent Marked',
-              `You were marked Absent for ${today} because no Clock In was recorded before 11:00 AM.`,
+              `You were marked Absent for ${today} because no Clock In was recorded before ${absentTimeDisplay}.`,
               '/employee/attendance'
             ),
             notificationService.notifyAdmins(
               'Attendance',
               'Auto Absent Alert',
-              `${empForNotif?.full_name || 'An employee'} was automatically marked Absent on ${today} (no Clock In before 11:00 AM).`,
+              `${empForNotif?.full_name || 'An employee'} was automatically marked Absent on ${today} (no Clock In before ${absentTimeDisplay}).`,
               '/attendance'
             ),
             auditLogService.log({
@@ -1476,8 +1479,12 @@ export class EmployeeService {
     ]);
 
     const absentToday = Math.max(0, activeEmployees - presentToday - onLeaveToday);
+    const branchTiming = branchId
+      ? await BranchTiming.findOne({ where: { branch_id: branchId } })
+      : null;
 
     return {
+      officeTiming: branchTiming?.toJSON() || null,
       stats: {
         totalEmployees,
         activeEmployees,
