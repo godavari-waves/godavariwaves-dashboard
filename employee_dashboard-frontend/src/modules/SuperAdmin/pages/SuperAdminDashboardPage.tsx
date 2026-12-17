@@ -289,7 +289,7 @@ export function SuperAdminDashboardPage() {
                       <td className="px-4 py-3.5 text-center font-semibold text-rose-600">{b.absentEmployees || 0}</td>
                       <td className="px-4 py-3.5 text-center font-semibold text-amber-600">{b.lateEmployees || 0}</td>
                       <td className="px-4 py-3.5 text-xs text-slate-600">
-                        {b.timings ? `${b.timings.office_start_time} – ${b.timings.office_end_time}` : '09:30 – 18:30'}
+                        {b.timings ? `${b.timings.office_start_time} – ${b.timings.office_end_time}` : 'Timing unavailable'}
                       </td>
                     </tr>
                   );

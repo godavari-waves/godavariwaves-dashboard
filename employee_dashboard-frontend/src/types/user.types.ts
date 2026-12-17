@@ -76,6 +76,7 @@ export interface AuthUser {
 }
 
 export interface AttendanceRecord {
+  shift_type?: 'Morning' | 'Afternoon';
   afternoon_clock_in?: string | null;
   afternoon_clock_out?: string | null;
   four_punch_day?: boolean;

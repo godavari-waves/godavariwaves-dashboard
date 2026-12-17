@@ -202,8 +202,8 @@ export const EmployeeAttendancePage: React.FC = () => {
               <span className="text-slate-600">{user.branch.officeLocation} ({user.branch.timezone})</span>
             </div>
             <div className="flex flex-wrap items-center gap-4 font-medium text-slate-700">
-              <span>Shift: {user.branch.timings?.office_start_time || '09:30'} – {user.branch.timings?.office_end_time || '18:30'}</span>
-              <span>Late Mark: {user.branch.timings?.late_mark_time || '09:45'} (Grace {user.branch.timings?.grace_period_minutes ?? 15}m)</span>
+              <span>Shift: {user.branch.timings?.office_start_time || 'Timing unavailable'} – {user.branch.timings?.office_end_time || 'Timing unavailable'}</span>
+              <span>Late Mark: {user.branch.timings?.late_mark_time || 'Timing unavailable'} (Grace {user.branch.timings?.grace_period_minutes ?? '—'}m)</span>
               <span>Manager: {user.employee?.reportingManagerName || 'Branch Admin'}</span>
             </div>
           </div>

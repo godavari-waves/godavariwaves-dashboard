@@ -25,6 +25,7 @@ import {
   formatAttendanceWorkingTimer,
   hasActiveAttendanceTimer,
 } from '../../../helpers/attendance.helper';
+import { formatAttendanceTiming, getAttendanceTimingWindows } from '../../../helpers/attendanceTiming.helper';
 import {
   LoadingSpinner,
   Button,
@@ -165,16 +166,21 @@ export const EmployeeDashboardPage: React.FC = () => {
   // Admin Profile. Use the dashboard response when available, with auth data
   // as the immediate fallback for Admin employee-portal sessions.
   const officeTiming = data?.officeTiming || user?.branch?.timings || null;
+  const timingWindows = getAttendanceTimingWindows(officeTiming);
   const timingWindow = (start?: string | null, end?: string | null): string =>
     start && end ? `${start}–${end}` : start || end || 'Timing unavailable';
   const punches = [
-    { event: 'morning-in', label: 'Morning Clock-In', opens: officeTiming?.morning_clock_in_end || '', display: timingWindow(officeTiming?.morning_clock_in_start, officeTiming?.morning_clock_in_end), time: data?.todayAttendance?.clock_in },
-    { event: 'afternoon-in', label: 'Afternoon Clock-In', opens: officeTiming?.afternoon_clock_in_start || '', display: timingWindow(officeTiming?.afternoon_clock_in_start, officeTiming?.afternoon_clock_in_end), time: data?.todayAttendance?.afternoon_clock_in },
-    { event: 'afternoon-out', label: 'Afternoon Clock-Out', opens: officeTiming?.afternoon_clock_out_start || '', display: timingWindow(officeTiming?.afternoon_clock_out_start, officeTiming?.afternoon_clock_out_end), time: data?.todayAttendance?.afternoon_clock_out },
-    { event: 'evening-out', label: 'Evening Clock-Out', opens: officeTiming?.office_end_time || '', display: officeTiming?.office_end_time || 'Timing unavailable', time: data?.todayAttendance?.clock_out },
+    { event: 'morning-in', label: 'Morning Clock-In', opens: timingWindows?.morningClockIn.start || '', display: formatAttendanceTiming(timingWindows?.morningClockIn), time: data?.todayAttendance?.clock_in },
+    { event: 'afternoon-in', label: 'Afternoon Clock-In', opens: timingWindows?.afternoonClockIn.start || '', display: formatAttendanceTiming(timingWindows?.afternoonClockIn), time: data?.todayAttendance?.afternoon_clock_in },
+    { event: 'afternoon-out', label: 'Afternoon Clock-Out', opens: timingWindows?.afternoonClockOut.start || '', display: formatAttendanceTiming(timingWindows?.afternoonClockOut), time: data?.todayAttendance?.afternoon_clock_out },
+    { event: 'evening-out', label: 'Evening Clock-Out', opens: timingWindows?.eveningClockOut.start || '', display: formatAttendanceTiming(timingWindows?.eveningClockOut), time: data?.todayAttendance?.clock_out },
   ];
-  const nextPunch = punches.find((punch) => !punch.time);
-  const lastPunch = [...punches].reverse().find((punch) => punch.time);
+  const afternoonStart = timingWindows?.afternoonClockIn.start || '';
+  const afternoonFirstEligible = !data?.todayAttendance?.clock_in && Boolean(afternoonStart) && punchTime >= afternoonStart;
+  const afternoonShift = data?.todayAttendance?.shift_type === 'Afternoon' || afternoonFirstEligible;
+  const activePunches = afternoonShift ? punches.filter((punch) => punch.event !== 'morning-in') : punches;
+  const nextPunch = activePunches.find((punch) => !punch.time);
+  const lastPunch = [...activePunches].reverse().find((punch) => punch.time);
 
   const timerRunning = hasActiveAttendanceTimer(data?.todayAttendance);
   const shiftComplete = Boolean(data?.todayAttendance?.clock_out);
@@ -594,7 +600,7 @@ export const EmployeeDashboardPage: React.FC = () => {
           {usesDailyPunches ? (
             <>
               <div className="mt-5 grid gap-2.5 sm:grid-cols-2">
-                {punches.map((punch) => (
+                {activePunches.map((punch) => (
                   <div key={punch.event} className="rounded-xl border border-slate-100 bg-slate-50/70 p-3">
                     <p className="text-xs text-slate-500">
                       {punch.time ? formatTime(punch.time) : punch.display}

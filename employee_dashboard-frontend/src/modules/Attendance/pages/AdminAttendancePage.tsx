@@ -310,18 +310,22 @@ const CorrectionModal: React.FC<CorrectionModalProps> = ({ row, onClose, onSave 
         <div className="grid grid-cols-2 gap-3">
           <label className="text-xs font-semibold text-slate-700">
             Morning Clock-In
+            {row.correctionTiming && <span className="ml-1 font-normal text-slate-500">(Expected: {row.correctionTiming.morningClockIn.start}–{row.correctionTiming.morningClockIn.end})</span>}
             <input type="time" value={morningClockIn} onChange={(event) => setMorningClockIn(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
           </label>
           <label className="text-xs font-semibold text-slate-700">
             Evening Clock-Out
+            {row.correctionTiming && <span className="ml-1 font-normal text-slate-500">(Expected: {row.correctionTiming.eveningClockOut.start}–{row.correctionTiming.eveningClockOut.end})</span>}
             <input type="time" value={eveningClockOut} onChange={(event) => setEveningClockOut(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
           </label>
           <label className="text-xs font-semibold text-slate-700">
             Afternoon Clock-In
+            {row.correctionTiming && <span className="ml-1 font-normal text-slate-500">(Expected: {row.correctionTiming.afternoonClockIn.start}–{row.correctionTiming.afternoonClockIn.end})</span>}
             <input type="time" value={afternoonClockIn} onChange={(event) => setAfternoonClockIn(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
           </label>
           <label className="text-xs font-semibold text-slate-700">
             Afternoon Clock-Out
+            {row.correctionTiming && <span className="ml-1 font-normal text-slate-500">(Expected: {row.correctionTiming.afternoonClockOut.start}–{row.correctionTiming.afternoonClockOut.end})</span>}
             <input type="time" value={afternoonClockOut} onChange={(event) => setAfternoonClockOut(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
           </label>
         </div>

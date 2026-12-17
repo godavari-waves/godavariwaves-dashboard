@@ -448,12 +448,12 @@ export function SuperAdminBranchesPage() {
                     ['Absent Time', 'absent_time'],
                     ['Morning In Start', 'morning_clock_in_start'],
                     ['Morning In End', 'morning_clock_in_end'],
-                    ['Morning Out Start', 'morning_clock_out_start'],
-                    ['Morning Out End', 'morning_clock_out_end'],
-                    ['Afternoon In Start', 'afternoon_clock_in_start'],
-                    ['Afternoon In End', 'afternoon_clock_in_end'],
-                    ['Afternoon Out Start', 'afternoon_clock_out_start'],
-                    ['Afternoon Out End', 'afternoon_clock_out_end'],
+                    ['Afternoon Clock-In Start', 'morning_clock_out_start'],
+                    ['Afternoon Clock-In End', 'morning_clock_out_end'],
+                    ['Afternoon Clock-Out Start', 'afternoon_clock_in_start'],
+                    ['Afternoon Clock-Out End', 'afternoon_clock_in_end'],
+                    ['Evening Clock-Out Start', 'afternoon_clock_out_start'],
+                    ['Evening Clock-Out End', 'afternoon_clock_out_end'],
                   ].map(([label, key]) => (
                     <div key={key}>
                       <label className="mb-1 block text-xs font-semibold text-slate-700">{label}</label>

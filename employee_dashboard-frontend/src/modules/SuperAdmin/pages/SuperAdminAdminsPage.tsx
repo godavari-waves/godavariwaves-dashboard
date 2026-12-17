@@ -378,7 +378,7 @@ export function SuperAdminAdminsPage() {
                       <td className="px-4 py-3.5 text-xs text-slate-600">
                         {adm.branch?.timings
                           ? `${adm.branch.timings.office_start_time} – ${adm.branch.timings.office_end_time} (Grace ${adm.branch.timings.grace_period_minutes}m)`
-                          : '09:30 – 18:30'}
+                          : 'Timing unavailable'}
                       </td>
                       <td className="px-4 py-3.5 text-center font-semibold text-slate-800">
                         {adm.managedEmployeesCount ?? 0}

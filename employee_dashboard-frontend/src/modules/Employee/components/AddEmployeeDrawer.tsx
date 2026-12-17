@@ -631,7 +631,7 @@ export const AddEmployeeDrawer: React.FC<AddEmployeeDrawerProps> = ({
                   readOnly
                   value={
                     branchInfo
-                      ? `${branchInfo.name} (${branchInfo.timings?.office_start_time || '09:30'}–${branchInfo.timings?.office_end_time || '18:30'})`
+                      ? `${branchInfo.name} (${branchInfo.timings?.office_start_time || 'Timing unavailable'}–${branchInfo.timings?.office_end_time || 'Timing unavailable'})`
                       : 'Branch & Timings Inherited'
                   }
                   className="w-full px-3 py-2 border border-slate-200 bg-blue-50/50 rounded-lg text-xs font-semibold text-blue-800 cursor-not-allowed"
