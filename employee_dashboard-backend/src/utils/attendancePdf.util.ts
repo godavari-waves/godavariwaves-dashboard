@@ -136,6 +136,7 @@ export const generateSuperAdminMonthlyAttendancePdfBuffer = async (
     subtitleText: `Branch: ${payload.branchName}  |  Month: ${payload.monthLabel}  |  Year: ${payload.year}`,
     generatedDateTime: payload.generatedDateTime,
     generatedBy: payload.generatedBy,
+    logoMode: 'icon',
     exportedCount: payload.rows.length,
     summaryLine: `Employees: ${payload.rows.length}   |   Present Days: ${presentDays}   |   Absent Days: ${absentDays}   |   CL: ${casualLeave}   |   LOP: ${lop}`,
     emptyMessage: 'No employees match the selected branch and month.',
