@@ -70,6 +70,8 @@ export class AttendanceController {
 
   public async getToday(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.set('Pragma', 'no-cache');
       const record = await attendanceService.getTodayAttendance(req.user!.employeeId!);
       sendSuccess(res, record, "Today's attendance retrieved");
     } catch (error) {
@@ -79,6 +81,8 @@ export class AttendanceController {
 
   public async getHistory(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.set('Pragma', 'no-cache');
       const data = await attendanceService.getHistory(req.user!.employeeId!, {
         startDate: req.query.startDate as string | undefined,
         endDate: req.query.endDate as string | undefined,
@@ -94,6 +98,8 @@ export class AttendanceController {
 
   public async getMonthly(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.set('Pragma', 'no-cache');
       const now = new Date();
       const year = req.query.year ? Number(req.query.year) : now.getFullYear();
       const month = req.query.month ? Number(req.query.month) : now.getMonth() + 1;

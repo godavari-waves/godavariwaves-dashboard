@@ -20,6 +20,11 @@ export class EmployeeController {
       if (!req.user?.employeeId) {
         throw new AppError('No employee profile found for current user.', 403);
       }
+      // Attendance corrections are applied to the canonical Attendance row.
+      // Prevent intermediary/browser caches from returning the pre-correction
+      // dashboard snapshot after an Admin approves a correction.
+      res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.set('Pragma', 'no-cache');
       const data = await employeeService.getEmployeeDashboardOverview(
         req.user.employeeId,
         req.user.userId
