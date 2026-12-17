@@ -12,6 +12,7 @@ import {
   EmployeeHistory,
   Holiday,
   LeaveRequest,
+  LeaveType,
   Setting,
   User,
   WorkUpdate,
@@ -82,7 +83,26 @@ export class AttendanceService {
     if (date !== undefined && date !== dateStr) {
       throw new AppError('You can only submit punches for today’s office date.', 400);
     }
-    const record = await Attendance.findOne({ where: { employee_id: employeeId, date: dateStr } });
+    const [record, approvedLeave] = await Promise.all([
+      Attendance.findOne({ where: { employee_id: employeeId, date: dateStr } }),
+      LeaveRequest.findOne({
+        where: {
+          employee_id: employeeId,
+          status: 'Approved',
+          start_date: { [Op.lte]: dateStr },
+          end_date: { [Op.gte]: dateStr },
+        },
+        include: [{ model: LeaveType, as: 'leaveType', attributes: ['name', 'code'] }],
+      }),
+    ]);
+    const leaveType = approvedLeave?.get('leaveType') as { name?: string; code?: string } | undefined;
+    const leaveDescription = `${leaveType?.name || ''} ${leaveType?.code || ''} ${approvedLeave?.reason || ''}`.toLowerCase();
+    const isApprovedPartialMorningLeave = Boolean(
+      approvedLeave &&
+      Number(approvedLeave.total_days) > 0 &&
+      Number(approvedLeave.total_days) < 1 &&
+      !/(afternoon|second[ -]?half|\bpm\b)/i.test(leaveDescription)
+    );
     const labels = {
       'morning-in': ['clock_in', 'Morning Clock-In'],
       'afternoon-in': ['afternoon_clock_in', 'Afternoon Clock-In'],
@@ -115,6 +135,9 @@ export class AttendanceService {
     }
 
     if (event === 'afternoon-in' && !record?.clock_in) {
+      if (approvedLeave && !isApprovedPartialMorningLeave) {
+        throw new AppError('Afternoon Clock-In is not available during a full-day or afternoon leave.', 409);
+      }
       if (record?.clock_out || record?.is_approved || record?.afternoon_clock_in) {
         throw new AppError('Attendance is closed for today.', 409);
       }
@@ -125,6 +148,9 @@ export class AttendanceService {
             status: 'Present (Afternoon Shift)',
             late_minutes: 0,
             late_duration: '0 Minutes',
+            notes: notes || (isApprovedPartialMorningLeave
+              ? 'Approved morning partial leave; afternoon attendance started.'
+              : 'Morning Clock-In missed; afternoon shift started and flagged for review.'),
           }, { where: { id: record.id, clock_in: null, afternoon_clock_in: null, clock_out: null, is_approved: false } })
         : [0];
       const attendance = record
@@ -142,7 +168,9 @@ export class AttendanceService {
             working_minutes: 0,
             working_hours: 0,
             status: 'Present (Afternoon Shift)',
-            notes: notes || null,
+            notes: notes || (isApprovedPartialMorningLeave
+              ? 'Approved morning partial leave; afternoon attendance started.'
+              : 'Morning Clock-In missed; afternoon shift started and flagged for review.'),
             is_corrected: false,
             is_approved: false,
           });
@@ -156,7 +184,7 @@ export class AttendanceService {
     const previous = event === 'afternoon-in' ? 'Morning Clock-In' : 'Afternoon Clock-In';
     if (record?.clock_out || record?.is_approved) throw new AppError('Attendance is closed for today.', 409);
     const sessionStart = record?.[prerequisite];
-    if (!sessionStart || sessionStart > now || !record?.clock_in) {
+    if (!sessionStart || sessionStart > now || (event === 'afternoon-in' && !record?.clock_in)) {
       throw new AppError(`Complete ${previous} before ${label}.`, 409);
     }
     const [updated] = await Attendance.update({
@@ -167,7 +195,7 @@ export class AttendanceService {
         date: dateStr,
         clock_out: null,
         is_approved: false,
-        clock_in: record.clock_in,
+        ...(record.clock_in ? { clock_in: record.clock_in } : { clock_in: null }),
         [prerequisite]: sessionStart,
         [field]: null,
       },
@@ -243,21 +271,24 @@ export class AttendanceService {
     let workingHours = Number(raw.working_hours || 0);
     let status = String(raw.status || 'Not Checked In');
 
-    if (raw.clock_in) {
-      const clockInDate = new Date(String(raw.clock_in));
-      if (!isNaN(clockInDate.getTime())) {
-        const computedLate = calculateLateMinutes(clockInDate, startTime);
-        if (!raw.is_corrected && (lateMinutes === 0 || computedLate !== lateMinutes)) {
-          lateMinutes = computedLate;
+    const workingStart = record.clock_in || record.afternoon_clock_in || null;
+    if (workingStart) {
+      const workingStartDate = new Date(String(workingStart));
+      if (!isNaN(workingStartDate.getTime())) {
+        if (record.clock_in) {
+          const computedLate = calculateLateMinutes(workingStartDate, startTime);
+          if (!raw.is_corrected && (lateMinutes === 0 || computedLate !== lateMinutes)) {
+            lateMinutes = computedLate;
+          }
         }
         if (raw.clock_out) {
           const clockOutDate = new Date(String(raw.clock_out));
           if (!raw.is_corrected && !isNaN(clockOutDate.getTime())) {
-            const dur = calculateWorkingDuration(clockInDate, clockOutDate);
+            const dur = calculateWorkingDuration(workingStartDate, clockOutDate);
             workingMinutes = dur.workingMinutes;
             workingHours = dur.workingHours;
           }
-          if (!raw.is_corrected) {
+          if (!raw.is_corrected && record.clock_in) {
             status = determineAttendanceStatus(
               lateMinutes,
               workingHours,
@@ -267,7 +298,7 @@ export class AttendanceService {
               workingMinutes
             );
           }
-        } else if (!raw.is_corrected) {
+        } else if (!raw.is_corrected && record.clock_in) {
           status = determineClockInStatus(lateMinutes, gracePeriod);
         }
       }
@@ -276,10 +307,10 @@ export class AttendanceService {
     const lateDuration = formatLateDuration(lateMinutes);
     const morningSeconds = record.morning_session_seconds ?? null;
     const afternoonSeconds = record.afternoon_session_seconds ?? null;
-    const workingSeconds = !record.is_corrected && record.clock_in && record.clock_out
-      ? calculateSessionSeconds(record.clock_in, record.clock_out)
-      : !record.clock_out && !record.is_corrected && record.clock_in && liveNow
-      ? calculateSessionSeconds(record.clock_in, liveNow)
+    const workingSeconds = !record.is_corrected && workingStart && record.clock_out
+      ? calculateSessionSeconds(workingStart, record.clock_out)
+      : !record.clock_out && !record.is_corrected && workingStart && liveNow
+      ? calculateSessionSeconds(workingStart, liveNow)
       : workingMinutes * 60;
     if (!record.clock_out && !record.is_corrected && liveNow) {
       workingMinutes = Math.floor(workingSeconds / 60);
@@ -453,7 +484,8 @@ export class AttendanceService {
   public async clockOut(employeeId: number, userId: number, ipAddress?: string, notes?: string, punchTime?: Date) {
     const today = getTodayDateString(punchTime);
     const attendance = await Attendance.findOne({ where: { employee_id: employeeId, date: today } });
-    if (!attendance || !attendance.clock_in) {
+    const workingStart = attendance?.clock_in || attendance?.afternoon_clock_in || null;
+    if (!attendance || !workingStart) {
       throw new AppError('Cannot clock out without clocking in first.', 400);
     }
     if (attendance.clock_out) {
@@ -492,16 +524,18 @@ export class AttendanceService {
     const emp = await Employee.findByPk(employeeId);
     const now = punchTime ?? new Date();
     const policy = await this.getOfficePolicySettings(emp?.branch_id ?? null);
-    const workingMinutes = calculateWorkingDuration(attendance.clock_in, now).workingMinutes;
+    const workingMinutes = calculateWorkingDuration(workingStart, now).workingMinutes;
     const workingHours = Number((workingMinutes / 60).toFixed(2));
-    const status = determineAttendanceStatus(
-      attendance.late_minutes,
-      workingHours,
-      policy.halfDayHours,
-      policy.gracePeriodMinutes,
-      policy.fullDayHours,
-      workingMinutes
-    );
+    const status = attendance.shift_type === 'Afternoon'
+      ? 'Present (Afternoon Shift)'
+      : determineAttendanceStatus(
+          attendance.late_minutes,
+          workingHours,
+          policy.halfDayHours,
+          policy.gracePeriodMinutes,
+          policy.fullDayHours,
+          workingMinutes
+        );
     const workingDurationText = formatWorkingDurationText(workingMinutes, workingHours);
 
     const [updated] = await Attendance.update({
