@@ -218,6 +218,17 @@ export class AttendanceController {
     }
   }
 
+  public async adminCorrectionTiming(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const scope = getBranchScope(req.user);
+      const data = await attendanceService.getCorrectionTiming(Number(req.params.employeeId), scope.branchId);
+      res.setHeader('Cache-Control', 'no-store');
+      sendSuccess(res, data, 'Branch attendance timing retrieved');
+    } catch (error) {
+      next(error);
+    }
+  }
+
   public async adminDirectCorrect(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const scope = getBranchScope(req.user);

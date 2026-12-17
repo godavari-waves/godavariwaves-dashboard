@@ -832,6 +832,20 @@ export class AttendanceService {
     };
   }
 
+  public async getCorrectionTiming(employeeId: number, branchIdScope?: number | null) {
+    const employee = await Employee.findByPk(employeeId, { attributes: ['id', 'branch_id'] });
+    if (!employee) throw new AppError('Employee not found.', 404);
+    if (branchIdScope && Number(employee.branch_id) !== Number(branchIdScope)) {
+      throw new AppError('Forbidden: Cannot view timing for an employee from another branch.', 403);
+    }
+    if (!employee.branch_id) {
+      throw new AppError('Branch office timing is not configured for this employee.', 422);
+    }
+    const branchTiming = await BranchTiming.findOne({ where: { branch_id: employee.branch_id } });
+    if (!branchTiming) throw new AppError('Branch office timing is not configured for this employee.', 422);
+    return getCorrectionTimingWindows(branchTiming);
+  }
+
   public async adminDirectCorrect(
     adminUserId: number,
     data: {

@@ -20,6 +20,7 @@ router.get('/export', requireEmployee, attendanceController.exportMyAttendance);
 
 // Admin attendance view, live range report, PDF/Excel export & direct correction
 router.get('/admin/all', requireAdmin, attendanceController.adminList);
+router.get('/admin/correction-timing/:employeeId', requireAdmin, attendanceController.adminCorrectionTiming);
 router.get('/admin/report', requireAdmin, attendanceController.adminReport);
 router.get('/admin/export-pdf', requireAdmin, attendanceController.exportAdminAttendancePdf);
 router.post('/admin/export-pdf', requireAdmin, attendanceController.exportAdminAttendancePdf);
