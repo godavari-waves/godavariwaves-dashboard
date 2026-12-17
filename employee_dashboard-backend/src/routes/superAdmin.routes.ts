@@ -34,6 +34,7 @@ router.get('/transfers', superAdminController.getTransferHistory);
 
 // Organization Monitoring (Attendance, Leaves, Audit Logs, Settings)
 router.get('/attendance', superAdminController.getAttendance);
+router.get('/attendance/export-pdf', superAdminController.exportAttendancePdf);
 router.get('/leaves', superAdminController.listLeaves);
 router.patch('/leaves/:id/review', superAdminController.reviewLeave);
 router.get('/audit-logs', superAdminController.listAuditLogs);

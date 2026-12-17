@@ -33,7 +33,12 @@ import {
   parseTimeToMinutes,
   toTime24HHMMSS,
 } from '../utils/dateUtils.util';
-import { generateAttendancePdfBuffer, AttendancePdfRow } from '../utils/attendancePdf.util';
+import {
+  generateAttendancePdfBuffer,
+  AttendancePdfRow,
+  generateSuperAdminMonthlyAttendancePdfBuffer,
+  SuperAdminMonthlyAttendancePdfRow,
+} from '../utils/attendancePdf.util';
 import {
   calculateLateMinutes,
   calculateSessionSeconds,
@@ -1464,6 +1469,154 @@ export class AttendanceService {
       designations,
       rows: finalRows,
     };
+  }
+
+  public async exportSuperAdminMonthlyAttendancePdf(
+    filters: { branchId?: number | null; month: number; year: number },
+    generatedByUserId?: number
+  ): Promise<{ buffer: Buffer; filename: string }> {
+    const month = Number(filters.month);
+    const year = Number(filters.year);
+    if (!Number.isInteger(month) || month < 1 || month > 12 || !Number.isInteger(year) || year < 2000 || year > new Date().getFullYear() + 100) {
+      throw new AppError('A valid month and year are required for the attendance PDF.', 400);
+    }
+
+    const startDate = `${year}-${String(month).padStart(2, '0')}-01`;
+    const endDate = `${year}-${String(month).padStart(2, '0')}-${String(new Date(Date.UTC(year, month, 0)).getUTCDate()).padStart(2, '0')}`;
+    const [settingsRows, employees, attendanceRows, approvedLeaves, holidays, branchTimings, selectedBranch] = await Promise.all([
+      Setting.findAll({ where: { group: { [Op.in]: ['general', 'company'] } } }),
+      Employee.findAll({
+        where: { is_deleted: false, ...(filters.branchId ? { branch_id: filters.branchId } : {}) },
+        include: [
+          { model: Branch, as: 'branch', attributes: ['id', 'name', 'timezone'] },
+          { model: Department, as: 'department', attributes: ['id', 'name'] },
+        ],
+        order: [['employee_code', 'ASC']],
+      }),
+      Attendance.findAll({ where: { date: { [Op.between]: [startDate, endDate] } } }),
+      LeaveRequest.findAll({
+        where: {
+          status: 'Approved',
+          start_date: { [Op.lte]: endDate },
+          end_date: { [Op.gte]: startDate },
+        },
+        include: [{ model: LeaveType, as: 'leaveType', attributes: ['code', 'name'] }],
+      }),
+      Holiday.findAll({
+        where: {
+          date: { [Op.between]: [startDate, endDate] },
+          is_optional: false,
+          ...(filters.branchId ? { [Op.or]: [{ branch_id: null }, { branch_id: filters.branchId }] } : {}),
+        },
+      }),
+      BranchTiming.findAll(),
+      filters.branchId ? Branch.findByPk(filters.branchId, { attributes: ['name'] }) : Promise.resolve(null),
+    ]);
+
+    const settingMap = new Map(settingsRows.map((row) => [row.key, row.value]));
+    const companyName = settingMap.get('company_name') || 'Godavari Wave Technologies Pvt. Ltd.';
+    const branchName = filters.branchId
+      ? String(selectedBranch?.name || `Branch ${filters.branchId}`)
+      : 'All Branches';
+    const attendanceByEmployee = new Map<number, Attendance[]>();
+    attendanceRows.forEach((row) => {
+      const rows = attendanceByEmployee.get(row.employee_id) || [];
+      rows.push(row);
+      attendanceByEmployee.set(row.employee_id, rows);
+    });
+    const leaveByEmployee = new Map<number, Array<{ start: string; end: string; days: number; code: string }>>();
+    approvedLeaves.forEach((leave) => {
+      const type = leave.get('leaveType') as { code?: string } | undefined;
+      const rows = leaveByEmployee.get(leave.employee_id) || [];
+      rows.push({ start: leave.start_date, end: leave.end_date, days: Number(leave.total_days || 0), code: type?.code || '' });
+      leaveByEmployee.set(leave.employee_id, rows);
+    });
+    const holidayDates = new Set(holidays.map((holiday) => holiday.date));
+    const today = getTodayDateString();
+    const dates = getDateRange(startDate, endDate).filter((date) => date <= today);
+    const timeValues = (rows: Attendance[], key: 'clock_in' | 'afternoon_clock_in' | 'afternoon_clock_out' | 'clock_out') =>
+      [...new Set(rows.map((row) => row[key] ? formatTime12Hour(row[key] as Date) : null).filter(Boolean) as string[])].join(', ') || '-';
+
+    const rows: SuperAdminMonthlyAttendancePdfRow[] = employees.map((employee) => {
+      const employeeJson = employee.toJSON() as Record<string, any>;
+      const branchId = employee.branch_id ? Number(employee.branch_id) : null;
+      const timing = branchId ? branchTimings.find((item) => Number(item.branch_id) === branchId) : null;
+      let weekendDays = [0, 6];
+      try {
+        const parsed = timing?.weekend_days ? JSON.parse(timing.weekend_days) : null;
+        if (Array.isArray(parsed)) weekendDays = parsed;
+      } catch {
+        // Keep the standard weekend when branch configuration is malformed.
+      }
+      const attendance = attendanceByEmployee.get(employee.id) || [];
+      const leaves = leaveByEmployee.get(employee.id) || [];
+      const workingDates = dates.filter((date) => {
+        const day = new Date(`${date}T00:00:00Z`).getUTCDay();
+        return !weekendDays.includes(day) && !holidayDates.has(date);
+      });
+      let presentDays = 0;
+      let absentDays = 0;
+      let leaveDays = 0;
+      let totalWorkingMinutes = 0;
+      let totalLateMinutes = 0;
+      workingDates.forEach((date) => {
+        const record = attendance.find((item) => item.date === date);
+        const leave = leaves.find((item) => item.start <= date && item.end >= date);
+        if (record && (record.clock_in || record.afternoon_clock_in || record.clock_out)) {
+          presentDays += 1;
+          totalWorkingMinutes += Number(record.working_minutes || Number(record.working_hours || 0) * 60 || 0);
+          totalLateMinutes += Math.max(0, Number(record.late_minutes || 0));
+        } else if (leave) {
+          leaveDays += 1;
+        } else {
+          absentDays += 1;
+        }
+      });
+      const totalApprovedLeaveDays = leaves.reduce((sum, leave) => sum + leave.days, 0);
+      const casualLeave = Math.min(1, Math.max(0, totalApprovedLeaveDays));
+      const lop = Math.max(0, totalApprovedLeaveDays - 1);
+      const status = presentDays > 0 && absentDays === 0 && leaveDays === 0
+        ? (totalLateMinutes > 0 ? 'Late' : 'Present')
+        : presentDays > 0 && leaveDays > 0 && absentDays === 0
+          ? 'Partial Leave'
+          : presentDays > 0 || leaveDays > 0
+            ? 'Mixed'
+            : 'Absent';
+      return {
+        employeeId: employee.employee_code,
+        employeeName: employee.full_name,
+        branch: employeeJson.branch?.name || 'Head Office',
+        department: employeeJson.department?.name || 'General',
+        morningIn: timeValues(attendance, 'clock_in'),
+        afternoonIn: timeValues(attendance, 'afternoon_clock_in'),
+        afternoonOut: timeValues(attendance, 'afternoon_clock_out'),
+        eveningOut: timeValues(attendance, 'clock_out'),
+        workingHours: `${Math.floor(totalWorkingMinutes / 60)}h ${totalWorkingMinutes % 60}m`,
+        lateDuration: formatLateDuration(totalLateMinutes),
+        presentDays,
+        absentDays,
+        casualLeave,
+        lop,
+        status,
+      };
+    });
+
+    let generatedBy = 'Super Admin';
+    if (generatedByUserId) {
+      const user = await User.findByPk(generatedByUserId, { attributes: ['email'] });
+      if (user?.email) generatedBy = user.email.split('@')[0];
+    }
+    const monthLabel = new Intl.DateTimeFormat('en-US', { month: 'long', timeZone: 'Asia/Kolkata' }).format(new Date(Date.UTC(year, month - 1, 1)));
+    const buffer = await generateSuperAdminMonthlyAttendancePdfBuffer({
+      companyName,
+      branchName,
+      monthLabel,
+      year,
+      generatedDateTime: formatGeneratedDateTime(new Date()),
+      generatedBy,
+      rows,
+    });
+    return { buffer, filename: `super-admin-attendance-${year}-${String(month).padStart(2, '0')}.pdf` };
   }
 
   public async exportAdminAttendancePdf(

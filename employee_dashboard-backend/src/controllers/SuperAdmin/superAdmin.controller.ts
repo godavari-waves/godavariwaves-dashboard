@@ -258,6 +258,24 @@ export class SuperAdminController {
     }
   }
 
+  public async exportAttendancePdf(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const month = Number(req.query.month);
+      const year = Number(req.query.year);
+      const branchId = req.query.branchId ? Number(req.query.branchId) : null;
+      const { buffer, filename } = await attendanceService.exportSuperAdminMonthlyAttendancePdf(
+        { branchId, month, year },
+        req.user?.userId
+      );
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(buffer);
+    } catch (error) {
+      next(error);
+    }
+  }
+
   public async listLeaves(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const data = await superAdminService.listOrgLeaves({
