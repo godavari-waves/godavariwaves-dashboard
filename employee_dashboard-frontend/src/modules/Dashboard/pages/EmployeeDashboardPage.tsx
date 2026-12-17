@@ -179,9 +179,12 @@ export const EmployeeDashboardPage: React.FC = () => {
   const afternoonStart = timingWindows?.afternoonClockIn.start || '';
   const afternoonFirstEligible = !data?.todayAttendance?.clock_in && Boolean(afternoonStart) && punchTime >= afternoonStart;
   const afternoonShift = data?.todayAttendance?.shift_type === 'Afternoon' || afternoonFirstEligible;
-  const activePunches = afternoonShift ? punches.filter((punch) => punch.event !== 'morning-in') : punches;
-  const nextPunch = activePunches.find((punch) => !punch.time);
-  const lastPunch = [...activePunches].reverse().find((punch) => punch.time);
+  // Keep all four cards visible throughout the day. Afternoon employees skip
+  // the morning action only for sequence validation; the card itself remains
+  // visible so it can show its configured window and missed/completed state.
+  const progressionPunches = afternoonShift ? punches.filter((punch) => punch.event !== 'morning-in') : punches;
+  const nextPunch = progressionPunches.find((punch) => !punch.time);
+  const lastPunch = [...progressionPunches].reverse().find((punch) => punch.time);
 
   const timerRunning = hasActiveAttendanceTimer(data?.todayAttendance);
   const shiftComplete = Boolean(data?.todayAttendance?.clock_out);
@@ -601,22 +604,35 @@ export const EmployeeDashboardPage: React.FC = () => {
           {usesDailyPunches ? (
             <>
               <div className="mt-5 grid gap-2.5 sm:grid-cols-2">
-                {activePunches.map((punch) => (
+                {punches.map((punch) => {
+                  const completed = Boolean(punch.time);
+                  const windowClosed = Boolean(punch.closes && punchTime > punch.closes);
+                  const missedMorningPunch = afternoonShift && punch.event === 'morning-in' && !completed;
+                  const status = completed
+                    ? 'Completed'
+                    : missedMorningPunch
+                      ? 'Missed'
+                      : windowClosed
+                        ? 'Time window closed'
+                        : punch.display;
+
+                  return (
                   <div key={punch.event} className="rounded-xl border border-slate-100 bg-slate-50/70 p-3">
                     <p className="text-xs text-slate-500">
-                      {punch.time ? formatTime(punch.time) : punch.display}
+                      {punch.time ? `${formatTime(punch.time)} · ${status}` : status}
                     </p>
                     <button
                       type="button"
-                      disabled={!data || !punch.opens || !punch.closes || lastPunch?.event === 'evening-out' || nextPunch !== punch || punchTime < punch.opens || punchTime > punch.closes ||
+                      disabled={!data || completed || missedMorningPunch || !punch.opens || !punch.closes || lastPunch?.event === 'evening-out' || nextPunch !== punch || punchTime < punch.opens || punchTime > punch.closes ||
                         clockLoading || isSubmittingWorkUpdate}
                       onClick={() => punch.event === 'evening-out' ? void handleClockOutClick() : void handleClockIn(punch.event)}
                       className="mt-2 w-full rounded-lg bg-blue-600 px-2 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-600"
                     >
-                      {punch.label}
+                      {completed ? 'Completed' : punch.label}
                     </button>
                   </div>
-                ))}
+                  );
+                })}
               </div>
               <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
                 <span>Status <strong>{todayAttendance?.status || summary.todayAttendanceStatus}</strong></span>
