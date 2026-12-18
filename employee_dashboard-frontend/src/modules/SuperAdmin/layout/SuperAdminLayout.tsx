@@ -29,6 +29,7 @@ const navItems = [
   { label: 'Manage Admins', icon: UserCog, path: '/super-admin/admins' },
   { label: 'Employees & Transfers', icon: UsersRound, path: '/super-admin/employees' },
   { label: 'Attendance & Leaves', icon: CalendarCheck2, path: '/super-admin/attendance' },
+  { label: 'Leave Management', icon: CalendarDays, path: '/super-admin/attendance/leaves', nested: true },
   { label: 'Live Audit Logs', icon: Activity, path: '/super-admin/audit-logs' },
   { label: 'Company Settings', icon: Settings, path: '/super-admin/settings' },
 ];
@@ -137,7 +138,7 @@ export function SuperAdminLayout({ children }: SuperAdminLayoutProps) {
                   isActive
                     ? 'bg-white/15 text-white shadow-sm shadow-blue-950/20 ring-1 ring-inset ring-white/10'
                     : 'text-blue-100/80 hover:bg-white/10 hover:text-white'
-                } ${collapsed ? 'lg:justify-center lg:px-0' : ''}`}
+                } ${item.nested && !collapsed ? 'ml-5 w-[calc(100%-1.25rem)] border-l border-white/20 rounded-l-none' : ''} ${collapsed ? 'lg:justify-center lg:px-0' : ''}`}
                 onClick={() => {
                   navigate(item.path);
                   setMobileOpen(false);

@@ -245,6 +245,23 @@ export const superAdminApi = {
     return res.data.data || [];
   },
 
+  getLeaveManagement: async (params?: {
+    branchId?: number;
+    departmentId?: number;
+    search?: string;
+    startDate?: string;
+    endDate?: string;
+    status?: string;
+  }) => {
+    const res = await apiClient.get('/super-admin/leave-management', { params });
+    return res.data.data;
+  },
+
+  getEmployeeLeaveSummary: async (employeeId: number) => {
+    const res = await apiClient.get(`/super-admin/leave-management/employees/${employeeId}`);
+    return res.data.data;
+  },
+
   reviewLeave: async (id: number, action: 'Approved' | 'Rejected', reason?: string) => {
     const res = await apiClient.patch(`/super-admin/leaves/${id}/review`, { action, reason });
     return res.data.data;

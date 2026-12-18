@@ -51,6 +51,7 @@ import { OFFICE_POLICY } from '../constants/officePolicy.constants';
 import auditLogService from './auditLog.service';
 import notificationService from './notification.service';
 import emitHrmsSync from '../utils/syncEmitter.util';
+import leaveService from './leave.service';
 import { CorrectionEventTimes, getCorrectionTimingWindows, validateCorrectionTimes } from '../helpers/attendanceCorrection.helper';
 
 export class AttendanceService {
@@ -1512,6 +1513,8 @@ export class AttendanceService {
       BranchTiming.findAll(),
       filters.branchId ? Branch.findByPk(filters.branchId, { attributes: ['name'] }) : Promise.resolve(null),
     ]);
+    const leaveAllocations = await leaveService.getApprovedLeaveAllocations(employees.map((employee) => Number(employee.id)));
+    const allocationByRequest = new Map(leaveAllocations.map((allocation) => [allocation.requestId, allocation]));
 
     const settingMap = new Map(settingsRows.map((row) => [row.key, row.value]));
     const companyName = settingMap.get('company_name') || 'Godavari Wave Technologies Pvt. Ltd.';
@@ -1524,11 +1527,12 @@ export class AttendanceService {
       rows.push(row);
       attendanceByEmployee.set(row.employee_id, rows);
     });
-    const leaveByEmployee = new Map<number, Array<{ start: string; end: string; days: number; code: string }>>();
+    const leaveByEmployee = new Map<number, Array<{ start: string; end: string; days: number; code: string; clDays: number; lopDays: number }>>();
     approvedLeaves.forEach((leave) => {
       const type = leave.get('leaveType') as { code?: string } | undefined;
       const rows = leaveByEmployee.get(leave.employee_id) || [];
-      rows.push({ start: leave.start_date, end: leave.end_date, days: Number(leave.total_days || 0), code: type?.code || '' });
+      const allocation = allocationByRequest.get(Number(leave.id));
+      rows.push({ start: leave.start_date, end: leave.end_date, days: Number(leave.total_days || 0), code: type?.code || '', clDays: Number(allocation?.clDays || 0), lopDays: Number(allocation?.lopDays || 0) });
       leaveByEmployee.set(leave.employee_id, rows);
     });
     const holidayDates = new Set(holidays.map((holiday) => holiday.date));
@@ -1572,9 +1576,17 @@ export class AttendanceService {
           absentDays += 1;
         }
       });
-      const totalApprovedLeaveDays = leaves.reduce((sum, leave) => sum + leave.days, 0);
-      const casualLeave = Math.min(1, Math.max(0, totalApprovedLeaveDays));
-      const lop = Math.max(0, totalApprovedLeaveDays - 1);
+      const leaveDaysInPeriod = leaves.reduce((sum, leave) => {
+        const matchingDates = workingDates.filter((date) => leave.start <= date && date <= leave.end).length;
+        const requestDates = getDateRange(leave.start, leave.end).filter((date) => {
+          const day = new Date(`${date}T00:00:00Z`).getUTCDay();
+          return !weekendDays.includes(day) && !holidayDates.has(date);
+        }).length;
+        const ratio = requestDates > 0 ? Math.min(1, matchingDates / requestDates) : 0;
+        return { cl: sum.cl + leave.clDays * ratio, lop: sum.lop + leave.lopDays * ratio };
+      }, { cl: 0, lop: 0 });
+      const casualLeave = Number(leaveDaysInPeriod.cl.toFixed(1));
+      const lop = Number(leaveDaysInPeriod.lop.toFixed(1));
       const status = presentDays > 0 && absentDays === 0 && leaveDays === 0
         ? (totalLateMinutes > 0 ? 'Late' : 'Present')
         : presentDays > 0 && leaveDays > 0 && absentDays === 0

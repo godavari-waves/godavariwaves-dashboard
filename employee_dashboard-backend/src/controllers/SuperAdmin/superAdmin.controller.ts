@@ -289,6 +289,32 @@ export class SuperAdminController {
     }
   }
 
+  public async getLeaveManagement(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const data = await leaveService.getSuperAdminLeaveManagement({
+        branchId: req.query.branchId ? Number(req.query.branchId) : undefined,
+        departmentId: req.query.departmentId ? Number(req.query.departmentId) : undefined,
+        search: req.query.search as string | undefined,
+        startDate: req.query.startDate as string | undefined,
+        endDate: req.query.endDate as string | undefined,
+        status: req.query.status as string | undefined,
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      sendSuccess(res, data, 'Leave management report loaded');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async getEmployeeLeaveSummary(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const data = await leaveService.getEmployeeLeaveSummary(Number(req.params.employeeId));
+      sendSuccess(res, data, 'Employee leave history loaded');
+    } catch (error) {
+      next(error);
+    }
+  }
+
   public async reviewLeave(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const action = req.body?.action;

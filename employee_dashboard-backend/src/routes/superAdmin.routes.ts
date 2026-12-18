@@ -36,6 +36,8 @@ router.get('/transfers', superAdminController.getTransferHistory);
 router.get('/attendance', superAdminController.getAttendance);
 router.get('/attendance/export-pdf', superAdminController.exportAttendancePdf);
 router.get('/leaves', superAdminController.listLeaves);
+router.get('/leave-management', superAdminController.getLeaveManagement);
+router.get('/leave-management/employees/:employeeId', superAdminController.getEmployeeLeaveSummary);
 router.patch('/leaves/:id/review', superAdminController.reviewLeave);
 router.get('/audit-logs', superAdminController.listAuditLogs);
 router.post('/audit-logs/export-pdf', superAdminController.exportAuditLogsPdf);
