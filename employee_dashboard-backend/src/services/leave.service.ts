@@ -19,7 +19,7 @@ import {
   Role,
 } from '../models';
 import { AppError } from '../utils/appError.util';
-import { getDateRange, isWeekend } from '../utils/dateUtils.util';
+import { getDateRange, getTodayDateString, isWeekend } from '../utils/dateUtils.util';
 import { calculateTeamAvailability } from '../utils/teamAvailabilityCalculator';
 import notificationService from './notification.service';
 import auditLogService from './auditLog.service';
@@ -915,7 +915,7 @@ export class LeaveService {
   }
 
   public async getCurrentlyOnLeave(filters: { branchId?: number; search?: string }) {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getTodayDateString();
     const employeeWhere: Record<string, unknown> = { is_deleted: false };
     if (filters.branchId) employeeWhere.branch_id = filters.branchId;
     if (filters.search?.trim()) {
