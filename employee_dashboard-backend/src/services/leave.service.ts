@@ -15,6 +15,8 @@ import {
   LeaveConflict,
   Attendance,
   EmployeeHistory,
+  User,
+  Role,
 } from '../models';
 import { AppError } from '../utils/appError.util';
 import { getDateRange, isWeekend } from '../utils/dateUtils.util';
@@ -909,6 +911,73 @@ export class LeaveService {
         totalLOPDays: Number(approved.reduce((sum, item) => sum + item.lopDays, 0).toFixed(1)),
       },
       history,
+    };
+  }
+
+  public async getCurrentlyOnLeave(filters: { branchId?: number; search?: string }) {
+    const today = new Date().toISOString().slice(0, 10);
+    const employeeWhere: Record<string, unknown> = { is_deleted: false };
+    if (filters.branchId) employeeWhere.branch_id = filters.branchId;
+    if (filters.search?.trim()) {
+      employeeWhere[Op.or as any] = [
+        { full_name: { [Op.like]: `%${filters.search.trim()}%` } },
+        { employee_code: { [Op.like]: `%${filters.search.trim()}%` } },
+      ];
+    }
+
+    const requests = await LeaveRequest.findAll({
+      where: {
+        status: 'Approved',
+        start_date: { [Op.lte]: today },
+        end_date: { [Op.gte]: today },
+      },
+      include: [{
+        model: Employee,
+        as: 'employee',
+        where: employeeWhere,
+        attributes: ['id', 'employee_code', 'full_name', 'branch_id', 'department_id', 'user_id'],
+        include: [
+          { model: Branch, as: 'branch', attributes: ['id', 'name'] },
+          { model: Department, as: 'department', attributes: ['id', 'name'] },
+          { model: User, as: 'user', attributes: ['id'], include: [{ model: Role, as: 'role', attributes: ['id', 'name'] }] },
+        ],
+      }, { model: LeaveType, as: 'leaveType', attributes: ['id', 'name', 'code'] }],
+      order: [['start_date', 'ASC'], ['id', 'ASC']],
+    });
+
+    const rows = await Promise.all(requests.map(async (request) => {
+      const employee = request.get('employee') as any;
+      const leaveType = request.get('leaveType') as any;
+      const roleName = String(employee?.user?.role?.name || 'Employee');
+      const role = ['Admin', 'HR', 'Super Admin'].includes(roleName) ? 'Admin' : 'Employee';
+      const completedCalc = await this.calculateLeaveDays(request.start_date, today, Number(employee?.branch_id) || undefined);
+      const totalDays = Number(request.total_days || 0);
+      const daysCompleted = Number(Math.min(totalDays, completedCalc.totalDays).toFixed(1));
+      return {
+        id: request.id,
+        name: employee?.full_name || 'Unknown',
+        employeeId: employee?.employee_code || String(employee?.user_id || request.employee_id),
+        role,
+        branch: employee?.branch?.name || 'Head Office',
+        department: employee?.department?.name || 'General',
+        leaveType: leaveType?.code || leaveType?.name || 'Leave',
+        fromDate: request.start_date,
+        toDate: request.end_date,
+        totalDays,
+        daysCompleted,
+        remainingDays: Number(Math.max(0, totalDays - daysCompleted).toFixed(1)),
+        status: 'Currently On Leave',
+      };
+    }));
+
+    return {
+      rows: rows.filter((row) => !filters.search || `${row.name} ${row.employeeId}`.toLowerCase().includes(filters.search.trim().toLowerCase())),
+      summary: {
+        employeesCurrentlyOnLeave: rows.filter((row) => row.role === 'Employee').length,
+        adminsCurrentlyOnLeave: rows.filter((row) => row.role === 'Admin').length,
+        totalPeopleCurrentlyOnLeave: rows.length,
+      },
+      date: today,
     };
   }
 

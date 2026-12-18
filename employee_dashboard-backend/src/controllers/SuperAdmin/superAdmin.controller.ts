@@ -315,6 +315,19 @@ export class SuperAdminController {
     }
   }
 
+  public async getCurrentlyOnLeave(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const data = await leaveService.getCurrentlyOnLeave({
+        branchId: req.query.branchId ? Number(req.query.branchId) : undefined,
+        search: req.query.search as string | undefined,
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      sendSuccess(res, data, 'Currently on leave report loaded');
+    } catch (error) {
+      next(error);
+    }
+  }
+
   public async reviewLeave(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const action = req.body?.action;

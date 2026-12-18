@@ -262,6 +262,11 @@ export const superAdminApi = {
     return res.data.data;
   },
 
+  getCurrentlyOnLeave: async (params?: { branchId?: number; search?: string }) => {
+    const res = await apiClient.get('/super-admin/leave-management/currently-on-leave', { params });
+    return res.data.data;
+  },
+
   reviewLeave: async (id: number, action: 'Approved' | 'Rejected', reason?: string) => {
     const res = await apiClient.patch(`/super-admin/leaves/${id}/review`, { action, reason });
     return res.data.data;
