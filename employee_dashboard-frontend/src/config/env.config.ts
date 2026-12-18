@@ -1,11 +1,22 @@
 const PROD_BACKEND_ORIGIN = 'https://godavariwaves-dashboard.onrender.com';
+const configuredApiBaseUrl = String(import.meta.env.VITE_API_BASE_URL || '').trim();
+
+const normalizeApiBaseUrl = (value: string): string => {
+  const cleanValue = value.replace(/\/+$/, '');
+  if (!cleanValue) return `${PROD_BACKEND_ORIGIN}/api/v1`;
+  if (/\/api\/v1$/i.test(cleanValue)) return cleanValue;
+  if (/\/api$/i.test(cleanValue)) return `${cleanValue}/v1`;
+  return `${cleanValue}/api/v1`;
+};
 
 export const envConfig = {
   // Keep local development on localhost, but never fall back to localhost in
   // a production Vercel build when the project environment variable is absent.
-  apiBaseUrl:
-    import.meta.env.VITE_API_BASE_URL ||
-    (import.meta.env.PROD ? `${PROD_BACKEND_ORIGIN}/api/v1` : 'http://localhost:5000/api/v1'),
+  apiBaseUrl: configuredApiBaseUrl
+    ? normalizeApiBaseUrl(configuredApiBaseUrl)
+    : import.meta.env.PROD
+      ? `${PROD_BACKEND_ORIGIN}/api/v1`
+      : 'http://localhost:5000/api/v1',
   socketUrl:
     import.meta.env.VITE_SOCKET_URL ||
     (import.meta.env.PROD ? PROD_BACKEND_ORIGIN : 'http://localhost:5000'),
