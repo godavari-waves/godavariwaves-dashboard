@@ -1,10 +1,16 @@
+const PROD_BACKEND_ORIGIN = 'https://godavariwaves-dashboard.onrender.com';
+
 export const envConfig = {
-  apiBaseUrl: import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1',
-  socketUrl: import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000',
+  // Keep local development on localhost, but never fall back to localhost in
+  // a production Vercel build when the project environment variable is absent.
+  apiBaseUrl:
+    import.meta.env.VITE_API_BASE_URL ||
+    (import.meta.env.PROD ? `${PROD_BACKEND_ORIGIN}/api/v1` : 'http://localhost:5000/api/v1'),
+  socketUrl:
+    import.meta.env.VITE_SOCKET_URL ||
+    (import.meta.env.PROD ? PROD_BACKEND_ORIGIN : 'http://localhost:5000'),
   appName: import.meta.env.VITE_APP_NAME || 'Godavari Wave EMS',
 };
-
-const PROD_BACKEND_ORIGIN = 'https://godavariwaves-dashboard.onrender.com';
 
 export const getAssetUrl = (rawPath?: string | null): string | null => {
   if (!rawPath || typeof rawPath !== 'string') return null;
