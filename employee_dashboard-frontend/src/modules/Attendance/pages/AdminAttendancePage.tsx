@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   CalendarDays,
@@ -273,9 +273,35 @@ const CorrectionModal: React.FC<CorrectionModalProps> = ({ row, onClose, onSave 
   const [eveningClockOut, setEveningClockOut] = useState(toTimeInputHHMM(row.logoutTime));
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
+  const [correctionTiming, setCorrectionTiming] = useState<NonNullable<AttendanceRow['correctionTiming']> | null>(null);
+  const [timingLoading, setTimingLoading] = useState(true);
+  const [timingError, setTimingError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setTimingLoading(true);
+    setTimingError('');
+    void attendanceService.fetchCorrectionTiming(row.employee.id)
+      .then((timing) => {
+        if (active) setCorrectionTiming(timing);
+      })
+      .catch((err: any) => {
+        if (active) setTimingError(err?.response?.data?.message || err?.message || 'Unable to load saved branch attendance timings.');
+      })
+      .finally(() => {
+        if (active) setTimingLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [row.employee.id]);
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
+    if (timingLoading || timingError || !correctionTiming) {
+      setError(timingError || 'Attendance timings are still loading. Try again after the configuration is available.');
+      return;
+    }
     if (!reason.trim() || ![morningClockIn, afternoonClockIn, afternoonClockOut, eveningClockOut].some(Boolean)) {
       setError('Enter at least one corrected attendance time and a reason.');
       return;
@@ -310,22 +336,22 @@ const CorrectionModal: React.FC<CorrectionModalProps> = ({ row, onClose, onSave 
         <div className="grid grid-cols-2 gap-3">
           <label className="text-xs font-semibold text-slate-700">
             Morning Clock-In
-            {row.correctionTiming && <span className="ml-1 font-normal text-slate-500">(Expected: {row.correctionTiming.morningClockIn.start}–{row.correctionTiming.morningClockIn.end})</span>}
+            <span className="ml-1 font-normal text-slate-500">{timingLoading ? '(Loading saved timing...)' : timingError ? '(Timing configuration unavailable)' : `(Expected: ${correctionTiming?.morningClockIn.start}–${correctionTiming?.morningClockIn.end})`}</span>
             <input type="time" value={morningClockIn} onChange={(event) => setMorningClockIn(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
           </label>
           <label className="text-xs font-semibold text-slate-700">
             Evening Clock-Out
-            {row.correctionTiming && <span className="ml-1 font-normal text-slate-500">(Expected: {row.correctionTiming.eveningClockOut.start}–{row.correctionTiming.eveningClockOut.end})</span>}
+            <span className="ml-1 font-normal text-slate-500">{timingLoading ? '(Loading saved timing...)' : timingError ? '(Timing configuration unavailable)' : `(Expected: ${correctionTiming?.eveningClockOut.start}–${correctionTiming?.eveningClockOut.end})`}</span>
             <input type="time" value={eveningClockOut} onChange={(event) => setEveningClockOut(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
           </label>
           <label className="text-xs font-semibold text-slate-700">
             Afternoon Clock-In
-            {row.correctionTiming && <span className="ml-1 font-normal text-slate-500">(Expected: {row.correctionTiming.afternoonClockIn.start}–{row.correctionTiming.afternoonClockIn.end})</span>}
+            <span className="ml-1 font-normal text-slate-500">{timingLoading ? '(Loading saved timing...)' : timingError ? '(Timing configuration unavailable)' : `(Expected: ${correctionTiming?.afternoonClockIn.start}–${correctionTiming?.afternoonClockIn.end})`}</span>
             <input type="time" value={afternoonClockIn} onChange={(event) => setAfternoonClockIn(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
           </label>
           <label className="text-xs font-semibold text-slate-700">
             Afternoon Clock-Out
-            {row.correctionTiming && <span className="ml-1 font-normal text-slate-500">(Expected: {row.correctionTiming.afternoonClockOut.start}–{row.correctionTiming.afternoonClockOut.end})</span>}
+            <span className="ml-1 font-normal text-slate-500">{timingLoading ? '(Loading saved timing...)' : timingError ? '(Timing configuration unavailable)' : `(Expected: ${correctionTiming?.afternoonClockOut.start}–${correctionTiming?.afternoonClockOut.end})`}</span>
             <input type="time" value={afternoonClockOut} onChange={(event) => setAfternoonClockOut(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
           </label>
         </div>
@@ -333,10 +359,11 @@ const CorrectionModal: React.FC<CorrectionModalProps> = ({ row, onClose, onSave 
           Correction Reason
           <textarea value={reason} onChange={(event) => setReason(event.target.value)} rows={3} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Explain why this attendance needs correction" />
         </label>
+        {timingError && <p role="alert" className="text-xs font-medium text-rose-600">{timingError}</p>}
         {error && <p role="alert" className="text-xs font-medium text-rose-600">{error}</p>}
         <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
           <button type="button" onClick={onClose} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">Cancel</button>
-          <button type="submit" className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700">
+          <button type="submit" disabled={timingLoading || Boolean(timingError) || !correctionTiming} className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">
             <Check className="h-4 w-4" /> Save Correction
           </button>
         </div>

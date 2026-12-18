@@ -224,9 +224,42 @@ export const superAdminApi = {
     return res.data.data;
   },
 
+  exportAttendancePdf: async (params: { branchId?: number; month: number; year: number }) => {
+    const res = await apiClient.get('/super-admin/attendance/export-pdf', {
+      params,
+      responseType: 'blob',
+    });
+    const blob = new Blob([res.data], { type: 'application/pdf' });
+    const url = window.URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `super-admin-attendance-${params.year}-${String(params.month).padStart(2, '0')}.pdf`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.URL.revokeObjectURL(url);
+  },
+
   listLeaves: async (params?: { branchId?: number; status?: string; onlyAdminLeaves?: boolean }) => {
     const res = await apiClient.get('/super-admin/leaves', { params });
     return res.data.data || [];
+  },
+
+  getLeaveManagement: async (params?: {
+    branchId?: number;
+    departmentId?: number;
+    search?: string;
+    startDate?: string;
+    endDate?: string;
+    status?: string;
+  }) => {
+    const res = await apiClient.get('/super-admin/leave-management', { params });
+    return res.data.data;
+  },
+
+  getEmployeeLeaveSummary: async (employeeId: number) => {
+    const res = await apiClient.get(`/super-admin/leave-management/employees/${employeeId}`);
+    return res.data.data;
   },
 
   reviewLeave: async (id: number, action: 'Approved' | 'Rejected', reason?: string) => {

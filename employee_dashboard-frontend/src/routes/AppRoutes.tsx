@@ -28,6 +28,7 @@ const SuperAdminBranchesPage = lazy(() => import('../modules/SuperAdmin/pages/Su
 const SuperAdminAdminsPage = lazy(() => import('../modules/SuperAdmin/pages/SuperAdminAdminsPage'));
 const SuperAdminEmployeesPage = lazy(() => import('../modules/SuperAdmin/pages/SuperAdminEmployeesPage'));
 const SuperAdminAttendanceLeavesPage = lazy(() => import('../modules/SuperAdmin/pages/SuperAdminAttendanceLeavesPage'));
+const SuperAdminLeaveManagementPage = lazy(() => import('../modules/SuperAdmin/pages/SuperAdminLeaveManagementPage'));
 const SuperAdminAuditLogsPage = lazy(() => import('../modules/SuperAdmin/pages/SuperAdminAuditLogsPage'));
 const SuperAdminSettingsPage = lazy(() => import('../modules/SuperAdmin/pages/SuperAdminSettingsPage'));
 
@@ -113,6 +114,7 @@ export function AppRoutes() {
             <Route element={<SuperAdminAdminsPage />} path="/super-admin/admins" />
             <Route element={<SuperAdminEmployeesPage />} path="/super-admin/employees" />
             <Route element={<SuperAdminAttendanceLeavesPage />} path="/super-admin/attendance" />
+            <Route element={<SuperAdminLeaveManagementPage />} path="/super-admin/attendance/leaves" />
             <Route element={<SuperAdminAuditLogsPage />} path="/super-admin/audit-logs" />
             <Route element={<SuperAdminSettingsPage />} path="/super-admin/settings" />
           </Route>

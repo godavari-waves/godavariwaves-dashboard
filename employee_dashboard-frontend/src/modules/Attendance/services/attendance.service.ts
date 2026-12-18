@@ -123,6 +123,11 @@ class AttendanceService {
     return res.data.data as AdminAttendanceReportResponse;
   }
 
+  public async fetchCorrectionTiming(employeeId: string): Promise<NonNullable<AttendanceRow['correctionTiming']>> {
+    const res = await apiClient.get(`/attendance/admin/correction-timing/${encodeURIComponent(employeeId)}`);
+    return res.data.data as NonNullable<AttendanceRow['correctionTiming']>;
+  }
+
   /**
    * Sync attendance records from live backend MySQL database (via Express /api/v1/attendance/admin/all)
    */

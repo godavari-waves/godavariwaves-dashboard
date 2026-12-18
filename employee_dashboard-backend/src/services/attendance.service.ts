@@ -12,6 +12,7 @@ import {
   EmployeeHistory,
   Holiday,
   LeaveRequest,
+  LeaveType,
   Setting,
   User,
   WorkUpdate,
@@ -32,7 +33,12 @@ import {
   parseTimeToMinutes,
   toTime24HHMMSS,
 } from '../utils/dateUtils.util';
-import { generateAttendancePdfBuffer, AttendancePdfRow } from '../utils/attendancePdf.util';
+import {
+  generateAttendancePdfBuffer,
+  AttendancePdfRow,
+  generateSuperAdminMonthlyAttendancePdfBuffer,
+  SuperAdminMonthlyAttendancePdfRow,
+} from '../utils/attendancePdf.util';
 import {
   calculateLateMinutes,
   calculateSessionSeconds,
@@ -45,6 +51,7 @@ import { OFFICE_POLICY } from '../constants/officePolicy.constants';
 import auditLogService from './auditLog.service';
 import notificationService from './notification.service';
 import emitHrmsSync from '../utils/syncEmitter.util';
+import leaveService from './leave.service';
 import { CorrectionEventTimes, getCorrectionTimingWindows, validateCorrectionTimes } from '../helpers/attendanceCorrection.helper';
 
 export class AttendanceService {
@@ -82,7 +89,26 @@ export class AttendanceService {
     if (date !== undefined && date !== dateStr) {
       throw new AppError('You can only submit punches for today’s office date.', 400);
     }
-    const record = await Attendance.findOne({ where: { employee_id: employeeId, date: dateStr } });
+    const [record, approvedLeave] = await Promise.all([
+      Attendance.findOne({ where: { employee_id: employeeId, date: dateStr } }),
+      LeaveRequest.findOne({
+        where: {
+          employee_id: employeeId,
+          status: 'Approved',
+          start_date: { [Op.lte]: dateStr },
+          end_date: { [Op.gte]: dateStr },
+        },
+        include: [{ model: LeaveType, as: 'leaveType', attributes: ['name', 'code'] }],
+      }),
+    ]);
+    const leaveType = approvedLeave?.get('leaveType') as { name?: string; code?: string } | undefined;
+    const leaveDescription = `${leaveType?.name || ''} ${leaveType?.code || ''} ${approvedLeave?.reason || ''}`.toLowerCase();
+    const isApprovedPartialMorningLeave = Boolean(
+      approvedLeave &&
+      Number(approvedLeave.total_days) > 0 &&
+      Number(approvedLeave.total_days) < 1 &&
+      !/(afternoon|second[ -]?half|\bpm\b)/i.test(leaveDescription)
+    );
     const labels = {
       'morning-in': ['clock_in', 'Morning Clock-In'],
       'afternoon-in': ['afternoon_clock_in', 'Afternoon Clock-In'],
@@ -115,6 +141,9 @@ export class AttendanceService {
     }
 
     if (event === 'afternoon-in' && !record?.clock_in) {
+      if (approvedLeave && !isApprovedPartialMorningLeave) {
+        throw new AppError('Afternoon Clock-In is not available during a full-day or afternoon leave.', 409);
+      }
       if (record?.clock_out || record?.is_approved || record?.afternoon_clock_in) {
         throw new AppError('Attendance is closed for today.', 409);
       }
@@ -125,6 +154,9 @@ export class AttendanceService {
             status: 'Present (Afternoon Shift)',
             late_minutes: 0,
             late_duration: '0 Minutes',
+            notes: notes || (isApprovedPartialMorningLeave
+              ? 'Approved morning partial leave; afternoon attendance started.'
+              : 'Morning Clock-In missed; afternoon shift started and flagged for review.'),
           }, { where: { id: record.id, clock_in: null, afternoon_clock_in: null, clock_out: null, is_approved: false } })
         : [0];
       const attendance = record
@@ -142,7 +174,9 @@ export class AttendanceService {
             working_minutes: 0,
             working_hours: 0,
             status: 'Present (Afternoon Shift)',
-            notes: notes || null,
+            notes: notes || (isApprovedPartialMorningLeave
+              ? 'Approved morning partial leave; afternoon attendance started.'
+              : 'Morning Clock-In missed; afternoon shift started and flagged for review.'),
             is_corrected: false,
             is_approved: false,
           });
@@ -156,7 +190,7 @@ export class AttendanceService {
     const previous = event === 'afternoon-in' ? 'Morning Clock-In' : 'Afternoon Clock-In';
     if (record?.clock_out || record?.is_approved) throw new AppError('Attendance is closed for today.', 409);
     const sessionStart = record?.[prerequisite];
-    if (!sessionStart || sessionStart > now || !record?.clock_in) {
+    if (!sessionStart || sessionStart > now || (event === 'afternoon-in' && !record?.clock_in)) {
       throw new AppError(`Complete ${previous} before ${label}.`, 409);
     }
     const [updated] = await Attendance.update({
@@ -167,7 +201,7 @@ export class AttendanceService {
         date: dateStr,
         clock_out: null,
         is_approved: false,
-        clock_in: record.clock_in,
+        ...(record.clock_in ? { clock_in: record.clock_in } : { clock_in: null }),
         [prerequisite]: sessionStart,
         [field]: null,
       },
@@ -243,21 +277,24 @@ export class AttendanceService {
     let workingHours = Number(raw.working_hours || 0);
     let status = String(raw.status || 'Not Checked In');
 
-    if (raw.clock_in) {
-      const clockInDate = new Date(String(raw.clock_in));
-      if (!isNaN(clockInDate.getTime())) {
-        const computedLate = calculateLateMinutes(clockInDate, startTime);
-        if (!raw.is_corrected && (lateMinutes === 0 || computedLate !== lateMinutes)) {
-          lateMinutes = computedLate;
+    const workingStart = record.clock_in || record.afternoon_clock_in || null;
+    if (workingStart) {
+      const workingStartDate = new Date(String(workingStart));
+      if (!isNaN(workingStartDate.getTime())) {
+        if (record.clock_in) {
+          const computedLate = calculateLateMinutes(workingStartDate, startTime);
+          if (!raw.is_corrected && (lateMinutes === 0 || computedLate !== lateMinutes)) {
+            lateMinutes = computedLate;
+          }
         }
         if (raw.clock_out) {
           const clockOutDate = new Date(String(raw.clock_out));
           if (!raw.is_corrected && !isNaN(clockOutDate.getTime())) {
-            const dur = calculateWorkingDuration(clockInDate, clockOutDate);
+            const dur = calculateWorkingDuration(workingStartDate, clockOutDate);
             workingMinutes = dur.workingMinutes;
             workingHours = dur.workingHours;
           }
-          if (!raw.is_corrected) {
+          if (!raw.is_corrected && record.clock_in) {
             status = determineAttendanceStatus(
               lateMinutes,
               workingHours,
@@ -267,7 +304,7 @@ export class AttendanceService {
               workingMinutes
             );
           }
-        } else if (!raw.is_corrected) {
+        } else if (!raw.is_corrected && record.clock_in) {
           status = determineClockInStatus(lateMinutes, gracePeriod);
         }
       }
@@ -276,10 +313,10 @@ export class AttendanceService {
     const lateDuration = formatLateDuration(lateMinutes);
     const morningSeconds = record.morning_session_seconds ?? null;
     const afternoonSeconds = record.afternoon_session_seconds ?? null;
-    const workingSeconds = !record.is_corrected && record.clock_in && record.clock_out
-      ? calculateSessionSeconds(record.clock_in, record.clock_out)
-      : !record.clock_out && !record.is_corrected && record.clock_in && liveNow
-      ? calculateSessionSeconds(record.clock_in, liveNow)
+    const workingSeconds = !record.is_corrected && workingStart && record.clock_out
+      ? calculateSessionSeconds(workingStart, record.clock_out)
+      : !record.clock_out && !record.is_corrected && workingStart && liveNow
+      ? calculateSessionSeconds(workingStart, liveNow)
       : workingMinutes * 60;
     if (!record.clock_out && !record.is_corrected && liveNow) {
       workingMinutes = Math.floor(workingSeconds / 60);
@@ -453,7 +490,8 @@ export class AttendanceService {
   public async clockOut(employeeId: number, userId: number, ipAddress?: string, notes?: string, punchTime?: Date) {
     const today = getTodayDateString(punchTime);
     const attendance = await Attendance.findOne({ where: { employee_id: employeeId, date: today } });
-    if (!attendance || !attendance.clock_in) {
+    const workingStart = attendance?.clock_in || attendance?.afternoon_clock_in || null;
+    if (!attendance || !workingStart) {
       throw new AppError('Cannot clock out without clocking in first.', 400);
     }
     if (attendance.clock_out) {
@@ -492,16 +530,18 @@ export class AttendanceService {
     const emp = await Employee.findByPk(employeeId);
     const now = punchTime ?? new Date();
     const policy = await this.getOfficePolicySettings(emp?.branch_id ?? null);
-    const workingMinutes = calculateWorkingDuration(attendance.clock_in, now).workingMinutes;
+    const workingMinutes = calculateWorkingDuration(workingStart, now).workingMinutes;
     const workingHours = Number((workingMinutes / 60).toFixed(2));
-    const status = determineAttendanceStatus(
-      attendance.late_minutes,
-      workingHours,
-      policy.halfDayHours,
-      policy.gracePeriodMinutes,
-      policy.fullDayHours,
-      workingMinutes
-    );
+    const status = attendance.shift_type === 'Afternoon'
+      ? 'Present (Afternoon Shift)'
+      : determineAttendanceStatus(
+          attendance.late_minutes,
+          workingHours,
+          policy.halfDayHours,
+          policy.gracePeriodMinutes,
+          policy.fullDayHours,
+          workingMinutes
+        );
     const workingDurationText = formatWorkingDurationText(workingMinutes, workingHours);
 
     const [updated] = await Attendance.update({
@@ -830,6 +870,20 @@ export class AttendanceService {
       records: rows.map((r) => this.serializeAttendanceRecord(r, policy)),
       pagination: { total: count, page, limit, totalPages: Math.ceil(count / limit) },
     };
+  }
+
+  public async getCorrectionTiming(employeeId: number, branchIdScope?: number | null) {
+    const employee = await Employee.findByPk(employeeId, { attributes: ['id', 'branch_id'] });
+    if (!employee) throw new AppError('Employee not found.', 404);
+    if (branchIdScope && Number(employee.branch_id) !== Number(branchIdScope)) {
+      throw new AppError('Forbidden: Cannot view timing for an employee from another branch.', 403);
+    }
+    if (!employee.branch_id) {
+      throw new AppError('Branch office timing is not configured for this employee.', 422);
+    }
+    const branchTiming = await BranchTiming.findOne({ where: { branch_id: employee.branch_id } });
+    if (!branchTiming) throw new AppError('Branch office timing is not configured for this employee.', 422);
+    return getCorrectionTimingWindows(branchTiming);
   }
 
   public async adminDirectCorrect(
@@ -1416,6 +1470,165 @@ export class AttendanceService {
       designations,
       rows: finalRows,
     };
+  }
+
+  public async exportSuperAdminMonthlyAttendancePdf(
+    filters: { branchId?: number | null; month: number; year: number },
+    generatedByUserId?: number
+  ): Promise<{ buffer: Buffer; filename: string }> {
+    const month = Number(filters.month);
+    const year = Number(filters.year);
+    if (!Number.isInteger(month) || month < 1 || month > 12 || !Number.isInteger(year) || year < 2000 || year > new Date().getFullYear() + 100) {
+      throw new AppError('A valid month and year are required for the attendance PDF.', 400);
+    }
+
+    const startDate = `${year}-${String(month).padStart(2, '0')}-01`;
+    const endDate = `${year}-${String(month).padStart(2, '0')}-${String(new Date(Date.UTC(year, month, 0)).getUTCDate()).padStart(2, '0')}`;
+    const [settingsRows, employees, attendanceRows, approvedLeaves, holidays, branchTimings, selectedBranch] = await Promise.all([
+      Setting.findAll({ where: { group: { [Op.in]: ['general', 'company'] } } }),
+      Employee.findAll({
+        where: { is_deleted: false, ...(filters.branchId ? { branch_id: filters.branchId } : {}) },
+        include: [
+          { model: Branch, as: 'branch', attributes: ['id', 'name', 'timezone'] },
+          { model: Department, as: 'department', attributes: ['id', 'name'] },
+        ],
+        order: [['employee_code', 'ASC']],
+      }),
+      Attendance.findAll({ where: { date: { [Op.between]: [startDate, endDate] } } }),
+      LeaveRequest.findAll({
+        where: {
+          status: 'Approved',
+          start_date: { [Op.lte]: endDate },
+          end_date: { [Op.gte]: startDate },
+        },
+        include: [{ model: LeaveType, as: 'leaveType', attributes: ['code', 'name'] }],
+      }),
+      Holiday.findAll({
+        where: {
+          date: { [Op.between]: [startDate, endDate] },
+          is_optional: false,
+          ...(filters.branchId ? { [Op.or]: [{ branch_id: null }, { branch_id: filters.branchId }] } : {}),
+        },
+      }),
+      BranchTiming.findAll(),
+      filters.branchId ? Branch.findByPk(filters.branchId, { attributes: ['name'] }) : Promise.resolve(null),
+    ]);
+    const leaveAllocations = await leaveService.getApprovedLeaveAllocations(employees.map((employee) => Number(employee.id)));
+    const allocationByRequest = new Map(leaveAllocations.map((allocation) => [allocation.requestId, allocation]));
+
+    const settingMap = new Map(settingsRows.map((row) => [row.key, row.value]));
+    const companyName = settingMap.get('company_name') || 'Godavari Wave Technologies Pvt. Ltd.';
+    const branchName = filters.branchId
+      ? String(selectedBranch?.name || `Branch ${filters.branchId}`)
+      : 'All Branches';
+    const attendanceByEmployee = new Map<number, Attendance[]>();
+    attendanceRows.forEach((row) => {
+      const rows = attendanceByEmployee.get(row.employee_id) || [];
+      rows.push(row);
+      attendanceByEmployee.set(row.employee_id, rows);
+    });
+    const leaveByEmployee = new Map<number, Array<{ start: string; end: string; days: number; code: string; clDays: number; lopDays: number }>>();
+    approvedLeaves.forEach((leave) => {
+      const type = leave.get('leaveType') as { code?: string } | undefined;
+      const rows = leaveByEmployee.get(leave.employee_id) || [];
+      const allocation = allocationByRequest.get(Number(leave.id));
+      rows.push({ start: leave.start_date, end: leave.end_date, days: Number(leave.total_days || 0), code: type?.code || '', clDays: Number(allocation?.clDays || 0), lopDays: Number(allocation?.lopDays || 0) });
+      leaveByEmployee.set(leave.employee_id, rows);
+    });
+    const holidayDates = new Set(holidays.map((holiday) => holiday.date));
+    const today = getTodayDateString();
+    const dates = getDateRange(startDate, endDate).filter((date) => date <= today);
+    const timeValues = (rows: Attendance[], key: 'clock_in' | 'afternoon_clock_in' | 'afternoon_clock_out' | 'clock_out') =>
+      [...new Set(rows.map((row) => row[key] ? formatTime12Hour(row[key] as Date) : null).filter(Boolean) as string[])].join(', ') || '-';
+
+    const rows: SuperAdminMonthlyAttendancePdfRow[] = employees.map((employee) => {
+      const employeeJson = employee.toJSON() as Record<string, any>;
+      const branchId = employee.branch_id ? Number(employee.branch_id) : null;
+      const timing = branchId ? branchTimings.find((item) => Number(item.branch_id) === branchId) : null;
+      let weekendDays = [0, 6];
+      try {
+        const parsed = timing?.weekend_days ? JSON.parse(timing.weekend_days) : null;
+        if (Array.isArray(parsed)) weekendDays = parsed;
+      } catch {
+        // Keep the standard weekend when branch configuration is malformed.
+      }
+      const attendance = attendanceByEmployee.get(employee.id) || [];
+      const leaves = leaveByEmployee.get(employee.id) || [];
+      const workingDates = dates.filter((date) => {
+        const day = new Date(`${date}T00:00:00Z`).getUTCDay();
+        return !weekendDays.includes(day) && !holidayDates.has(date);
+      });
+      let presentDays = 0;
+      let absentDays = 0;
+      let leaveDays = 0;
+      let totalWorkingMinutes = 0;
+      let totalLateMinutes = 0;
+      workingDates.forEach((date) => {
+        const record = attendance.find((item) => item.date === date);
+        const leave = leaves.find((item) => item.start <= date && item.end >= date);
+        if (record && (record.clock_in || record.afternoon_clock_in || record.clock_out)) {
+          presentDays += 1;
+          totalWorkingMinutes += Number(record.working_minutes || Number(record.working_hours || 0) * 60 || 0);
+          totalLateMinutes += Math.max(0, Number(record.late_minutes || 0));
+        } else if (leave) {
+          leaveDays += 1;
+        } else {
+          absentDays += 1;
+        }
+      });
+      const leaveDaysInPeriod = leaves.reduce((sum, leave) => {
+        const matchingDates = workingDates.filter((date) => leave.start <= date && date <= leave.end).length;
+        const requestDates = getDateRange(leave.start, leave.end).filter((date) => {
+          const day = new Date(`${date}T00:00:00Z`).getUTCDay();
+          return !weekendDays.includes(day) && !holidayDates.has(date);
+        }).length;
+        const ratio = requestDates > 0 ? Math.min(1, matchingDates / requestDates) : 0;
+        return { cl: sum.cl + leave.clDays * ratio, lop: sum.lop + leave.lopDays * ratio };
+      }, { cl: 0, lop: 0 });
+      const casualLeave = Number(leaveDaysInPeriod.cl.toFixed(1));
+      const lop = Number(leaveDaysInPeriod.lop.toFixed(1));
+      const status = presentDays > 0 && absentDays === 0 && leaveDays === 0
+        ? (totalLateMinutes > 0 ? 'Late' : 'Present')
+        : presentDays > 0 && leaveDays > 0 && absentDays === 0
+          ? 'Partial Leave'
+          : presentDays > 0 || leaveDays > 0
+            ? 'Mixed'
+            : 'Absent';
+      return {
+        employeeId: employee.employee_code,
+        employeeName: employee.full_name,
+        branch: employeeJson.branch?.name || 'Head Office',
+        department: employeeJson.department?.name || 'General',
+        morningIn: timeValues(attendance, 'clock_in'),
+        afternoonIn: timeValues(attendance, 'afternoon_clock_in'),
+        afternoonOut: timeValues(attendance, 'afternoon_clock_out'),
+        eveningOut: timeValues(attendance, 'clock_out'),
+        workingHours: `${Math.floor(totalWorkingMinutes / 60)}h ${totalWorkingMinutes % 60}m`,
+        lateDuration: formatLateDuration(totalLateMinutes),
+        presentDays,
+        absentDays,
+        casualLeave,
+        lop,
+        status,
+      };
+    });
+
+    let generatedBy = 'Super Admin';
+    if (generatedByUserId) {
+      const user = await User.findByPk(generatedByUserId, { attributes: ['email'] });
+      if (user?.email) generatedBy = user.email.split('@')[0];
+    }
+    const monthLabel = new Intl.DateTimeFormat('en-US', { month: 'long', timeZone: 'Asia/Kolkata' }).format(new Date(Date.UTC(year, month - 1, 1)));
+    const buffer = await generateSuperAdminMonthlyAttendancePdfBuffer({
+      companyName,
+      branchName,
+      monthLabel,
+      year,
+      generatedDateTime: formatGeneratedDateTime(new Date()),
+      generatedBy,
+      rows,
+    });
+    return { buffer, filename: `super-admin-attendance-${year}-${String(month).padStart(2, '0')}.pdf` };
   }
 
   public async exportAdminAttendancePdf(

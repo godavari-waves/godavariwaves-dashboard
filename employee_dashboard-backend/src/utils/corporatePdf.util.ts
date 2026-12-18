@@ -23,6 +23,7 @@ export interface CorporatePdfPayload {
   summaryLine?: string;
   activeFilterNote?: string;
   emptyMessage?: string;
+  logoMode?: 'full' | 'icon';
   columns: PdfTableColumn[];
   rows: Array<Record<string, unknown>>;
 }
@@ -139,7 +140,8 @@ export const generateCorporatePdfBuffer = async (
 
       // 1. Report Header Banner (consistent across all modules)
       let cursorY = PAGE_MARGIN;
-      const headerHeight = 68;
+      const largeIconLogo = payload.logoMode === 'icon';
+      const headerHeight = largeIconLogo ? 80 : 68;
 
       doc
         .roundedRect(PAGE_MARGIN, cursorY, contentWidth, headerHeight, 6)
@@ -150,12 +152,24 @@ export const generateCorporatePdfBuffer = async (
       let titleLeftX = PAGE_MARGIN + 16;
       if (logoPath) {
         try {
-          doc.image(logoPath, titleLeftX, cursorY + 12, {
-            fit: [44, 44],
-            align: 'center',
-            valign: 'center',
-          });
-          titleLeftX += 54;
+          if (largeIconLogo) {
+            // The source logo is a wide wordmark. Clip it to the left emblem
+            // and render that emblem large enough to balance the company name.
+            const logoBoxWidth = 62;
+            const logoBoxHeight = 62;
+            doc.save();
+            doc.rect(titleLeftX, cursorY + 9, logoBoxWidth, logoBoxHeight).clip();
+            doc.image(logoPath, titleLeftX, cursorY + 9, { height: logoBoxHeight });
+            doc.restore();
+            titleLeftX += 72;
+          } else {
+            doc.image(logoPath, titleLeftX, cursorY + 12, {
+              fit: [44, 44],
+              align: 'center',
+              valign: 'center',
+            });
+            titleLeftX += 54;
+          }
         } catch {
           // Graceful fallback if logo fails to decode
         }

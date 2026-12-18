@@ -25,7 +25,7 @@ import {
   formatAttendanceWorkingTimer,
   hasActiveAttendanceTimer,
 } from '../../../helpers/attendance.helper';
-import { formatAttendanceTiming, getAttendanceTimingWindows } from '../../../helpers/attendanceTiming.helper';
+import { formatAttendanceTiming, getAttendanceTimingWindows, getMorningClockInDeadline } from '../../../helpers/attendanceTiming.helper';
 import {
   LoadingSpinner,
   Button,
@@ -160,27 +160,31 @@ export const EmployeeDashboardPage: React.FC = () => {
   useLiveSync(loadDashboard);
 
   const punchTime = new Intl.DateTimeFormat('en-GB', {
-    timeZone: data?.officeTimezone || user?.branch?.timezone || 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).format(nowMs);
   // The auth response already contains the same branch timing object shown in
   // Admin Profile. Use the dashboard response when available, with auth data
   // as the immediate fallback for Admin employee-portal sessions.
   const officeTiming = data?.officeTiming || user?.branch?.timings || null;
   const timingWindows = getAttendanceTimingWindows(officeTiming);
+  const morningClockInDeadline = getMorningClockInDeadline(officeTiming);
   const timingWindow = (start?: string | null, end?: string | null): string =>
     start && end ? `${start}–${end}` : start || end || 'Timing unavailable';
   const punches = [
-    { event: 'morning-in', label: 'Morning Clock-In', opens: timingWindows?.morningClockIn.start || '', display: formatAttendanceTiming(timingWindows?.morningClockIn), time: data?.todayAttendance?.clock_in },
-    { event: 'afternoon-in', label: 'Afternoon Clock-In', opens: timingWindows?.afternoonClockIn.start || '', display: formatAttendanceTiming(timingWindows?.afternoonClockIn), time: data?.todayAttendance?.afternoon_clock_in },
-    { event: 'afternoon-out', label: 'Afternoon Clock-Out', opens: timingWindows?.afternoonClockOut.start || '', display: formatAttendanceTiming(timingWindows?.afternoonClockOut), time: data?.todayAttendance?.afternoon_clock_out },
-    { event: 'evening-out', label: 'Evening Clock-Out', opens: timingWindows?.eveningClockOut.start || '', display: formatAttendanceTiming(timingWindows?.eveningClockOut), time: data?.todayAttendance?.clock_out },
+    { event: 'morning-in', label: 'Morning Clock-In', opens: timingWindows?.morningClockIn.start || '', closes: morningClockInDeadline || '', display: morningClockInDeadline ? `${timingWindows?.morningClockIn.start}–${morningClockInDeadline}` : formatAttendanceTiming(timingWindows?.morningClockIn), time: data?.todayAttendance?.clock_in },
+    { event: 'afternoon-in', label: 'Afternoon Clock-In', opens: timingWindows?.afternoonClockIn.start || '', closes: timingWindows?.afternoonClockIn.end || '', display: formatAttendanceTiming(timingWindows?.afternoonClockIn), time: data?.todayAttendance?.afternoon_clock_in },
+    { event: 'afternoon-out', label: 'Afternoon Clock-Out', opens: timingWindows?.afternoonClockOut.start || '', closes: timingWindows?.afternoonClockOut.end || '', display: formatAttendanceTiming(timingWindows?.afternoonClockOut), time: data?.todayAttendance?.afternoon_clock_out },
+    { event: 'evening-out', label: 'Evening Clock-Out', opens: timingWindows?.eveningClockOut.start || '', closes: timingWindows?.eveningClockOut.end || '', display: formatAttendanceTiming(timingWindows?.eveningClockOut), time: data?.todayAttendance?.clock_out },
   ];
   const afternoonStart = timingWindows?.afternoonClockIn.start || '';
   const afternoonFirstEligible = !data?.todayAttendance?.clock_in && Boolean(afternoonStart) && punchTime >= afternoonStart;
   const afternoonShift = data?.todayAttendance?.shift_type === 'Afternoon' || afternoonFirstEligible;
-  const activePunches = afternoonShift ? punches.filter((punch) => punch.event !== 'morning-in') : punches;
-  const nextPunch = activePunches.find((punch) => !punch.time);
-  const lastPunch = [...activePunches].reverse().find((punch) => punch.time);
+  // Keep all four cards visible throughout the day. Afternoon employees skip
+  // the morning action only for sequence validation; the card itself remains
+  // visible so it can show its configured window and missed/completed state.
+  const progressionPunches = afternoonShift ? punches.filter((punch) => punch.event !== 'morning-in') : punches;
+  const nextPunch = progressionPunches.find((punch) => !punch.time);
+  const lastPunch = [...progressionPunches].reverse().find((punch) => punch.time);
 
   const timerRunning = hasActiveAttendanceTimer(data?.todayAttendance);
   const shiftComplete = Boolean(data?.todayAttendance?.clock_out);
@@ -600,22 +604,35 @@ export const EmployeeDashboardPage: React.FC = () => {
           {usesDailyPunches ? (
             <>
               <div className="mt-5 grid gap-2.5 sm:grid-cols-2">
-                {activePunches.map((punch) => (
+                {punches.map((punch) => {
+                  const completed = Boolean(punch.time);
+                  const windowClosed = Boolean(punch.closes && punchTime > punch.closes);
+                  const missedMorningPunch = afternoonShift && punch.event === 'morning-in' && !completed;
+                  const status = completed
+                    ? 'Completed'
+                    : missedMorningPunch
+                      ? 'Missed'
+                      : windowClosed
+                        ? 'Time window closed'
+                        : punch.display;
+
+                  return (
                   <div key={punch.event} className="rounded-xl border border-slate-100 bg-slate-50/70 p-3">
                     <p className="text-xs text-slate-500">
-                      {punch.time ? formatTime(punch.time) : punch.display}
+                      {punch.time ? `${formatTime(punch.time)} · ${status}` : status}
                     </p>
                     <button
                       type="button"
-                      disabled={!data || !punch.opens || lastPunch?.event === 'evening-out' || nextPunch !== punch || punchTime < punch.opens ||
+                      disabled={!data || completed || missedMorningPunch || !punch.opens || !punch.closes || lastPunch?.event === 'evening-out' || nextPunch !== punch || punchTime < punch.opens || punchTime > punch.closes ||
                         clockLoading || isSubmittingWorkUpdate}
                       onClick={() => punch.event === 'evening-out' ? void handleClockOutClick() : void handleClockIn(punch.event)}
                       className="mt-2 w-full rounded-lg bg-blue-600 px-2 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-600"
                     >
-                      {punch.label}
+                      {completed ? 'Completed' : punch.label}
                     </button>
                   </div>
-                ))}
+                  );
+                })}
               </div>
               <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
                 <span>Status <strong>{todayAttendance?.status || summary.todayAttendanceStatus}</strong></span>

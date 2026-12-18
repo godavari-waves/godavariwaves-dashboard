@@ -258,6 +258,24 @@ export class SuperAdminController {
     }
   }
 
+  public async exportAttendancePdf(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const month = Number(req.query.month);
+      const year = Number(req.query.year);
+      const branchId = req.query.branchId ? Number(req.query.branchId) : null;
+      const { buffer, filename } = await attendanceService.exportSuperAdminMonthlyAttendancePdf(
+        { branchId, month, year },
+        req.user?.userId
+      );
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(buffer);
+    } catch (error) {
+      next(error);
+    }
+  }
+
   public async listLeaves(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const data = await superAdminService.listOrgLeaves({
@@ -266,6 +284,32 @@ export class SuperAdminController {
         onlyAdminLeaves: req.query.onlyAdminLeaves === 'true' || req.query.onlyAdminLeaves === '1',
       });
       sendSuccess(res, data, 'Leave requests retrieved');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async getLeaveManagement(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const data = await leaveService.getSuperAdminLeaveManagement({
+        branchId: req.query.branchId ? Number(req.query.branchId) : undefined,
+        departmentId: req.query.departmentId ? Number(req.query.departmentId) : undefined,
+        search: req.query.search as string | undefined,
+        startDate: req.query.startDate as string | undefined,
+        endDate: req.query.endDate as string | undefined,
+        status: req.query.status as string | undefined,
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      sendSuccess(res, data, 'Leave management report loaded');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public async getEmployeeLeaveSummary(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const data = await leaveService.getEmployeeLeaveSummary(Number(req.params.employeeId));
+      sendSuccess(res, data, 'Employee leave history loaded');
     } catch (error) {
       next(error);
     }

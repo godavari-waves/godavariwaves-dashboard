@@ -704,6 +704,214 @@ export class LeaveService {
     });
   }
 
+  /**
+   * Builds the employee-wise CL/LOP allocation from approved leave requests.
+   * The existing leave policy is monthly (one CL per calendar month), so the
+   * entitlement is applied independently for each employee and month. Pending,
+   * rejected and cancelled requests never enter this calculation.
+   */
+  public async getApprovedLeaveAllocations(employeeIds?: number[]) {
+    const requests = await LeaveRequest.findAll({
+      where: {
+        status: 'Approved',
+        ...(employeeIds?.length ? { employee_id: { [Op.in]: employeeIds } } : {}),
+      },
+      include: [{ model: LeaveType, as: 'leaveType', attributes: ['id', 'name', 'code'] }],
+      order: [['start_date', 'ASC'], ['id', 'ASC']],
+    });
+
+    const cycleUsage = new Map<string, number>();
+    const allocations = [] as Array<{
+      requestId: number;
+      employeeId: number;
+      startDate: string;
+      endDate: string;
+      totalDays: number;
+      clDays: number;
+      lopDays: number;
+      classification: 'CL' | 'LOP' | 'CL/LOP';
+      leaveType: { id: number; name: string; code: string } | null;
+    }>;
+
+    for (const request of requests) {
+      const totalDays = Number(request.total_days || 0);
+      let remaining = totalDays;
+      let clDays = 0;
+      let lopDays = 0;
+      const workingDates = (await this.calculateLeaveDays(request.start_date, request.end_date)).workingDates;
+      const months = Array.from(new Set(workingDates.map((date) => date.slice(0, 7))));
+
+      // Preserve half-day support by allocating the request's decimal value
+      // across the working months in chronological order.
+      for (const month of months) {
+        const monthUnits = Math.min(remaining, workingDates.filter((date) => date.startsWith(month)).length);
+        if (monthUnits <= 0) continue;
+        const key = `${request.employee_id}:${month}`;
+        const consumed = cycleUsage.get(key) || 0;
+        const eligible = Math.max(0, Math.min(monthUnits, 1 - consumed));
+        clDays += eligible;
+        lopDays += monthUnits - eligible;
+        cycleUsage.set(key, consumed + monthUnits);
+        remaining -= monthUnits;
+      }
+
+      // Fall back to the stored total for records created by older versions
+      // that did not persist working-day details.
+      if (remaining > 0) {
+        const month = request.start_date.slice(0, 7);
+        const key = `${request.employee_id}:${month}`;
+        const consumed = cycleUsage.get(key) || 0;
+        const eligible = Math.min(remaining, Math.max(0, 1 - consumed));
+        clDays += eligible;
+        lopDays += remaining - eligible;
+        cycleUsage.set(key, consumed + remaining);
+      }
+
+      allocations.push({
+        requestId: request.id,
+        employeeId: request.employee_id,
+        startDate: request.start_date,
+        endDate: request.end_date,
+        totalDays,
+        clDays: Number(clDays.toFixed(1)),
+        lopDays: Number(lopDays.toFixed(1)),
+        classification: clDays > 0 && lopDays > 0 ? 'CL/LOP' : clDays > 0 ? 'CL' : 'LOP',
+        leaveType: (request.get('leaveType') as any) || null,
+      });
+    }
+    return allocations;
+  }
+
+  public async getSuperAdminLeaveManagement(filters: {
+    branchId?: number;
+    departmentId?: number;
+    search?: string;
+    startDate?: string;
+    endDate?: string;
+    status?: string;
+  }) {
+    const employeeWhere: any = { is_deleted: false };
+    if (filters.branchId) employeeWhere.branch_id = filters.branchId;
+    if (filters.departmentId) employeeWhere.department_id = filters.departmentId;
+    const search = filters.search?.trim();
+    if (search) employeeWhere[Op.or] = [
+      { full_name: { [Op.like]: `%${search}%` } },
+      { employee_code: { [Op.like]: `%${search}%` } },
+    ];
+
+    const employees = await Employee.findAll({
+      where: employeeWhere,
+      attributes: ['id', 'employee_code', 'full_name', 'branch_id', 'department_id', 'company_email'],
+      include: [
+        { model: Branch, as: 'branch', attributes: ['id', 'name'] },
+        { model: Department, as: 'department', attributes: ['id', 'name'] },
+      ],
+      order: [['full_name', 'ASC']],
+    });
+    const employeeIds = employees.map((employee) => Number(employee.id));
+    const requests = await LeaveRequest.findAll({
+      where: {
+        ...(filters.status && filters.status !== 'All' ? { status: filters.status } : {}),
+        ...(filters.startDate ? { end_date: { [Op.gte]: filters.startDate } } : {}),
+        ...(filters.endDate ? { start_date: { [Op.lte]: filters.endDate } } : {}),
+        ...(employeeIds.length ? { employee_id: { [Op.in]: employeeIds } } : { employee_id: -1 }),
+      },
+      include: [{ model: LeaveType, as: 'leaveType', attributes: ['id', 'name', 'code'] }],
+      order: [['start_date', 'DESC'], ['id', 'DESC']],
+    });
+    const allocations = employeeIds.length ? await this.getApprovedLeaveAllocations(employeeIds) : [];
+    const allocationByRequest = new Map(allocations.map((allocation) => [allocation.requestId, allocation]));
+    const employeeById = new Map(employees.map((employee) => [Number(employee.id), employee]));
+    const rows = requests.map((request) => {
+      const employee = employeeById.get(Number(request.employee_id));
+      const allocation = allocationByRequest.get(Number(request.id));
+      const totalDays = Number(request.total_days || 0);
+      return {
+        id: request.id,
+        employeeInternalId: employee?.id,
+        employeeId: employee?.employee_code || String(request.employee_id),
+        employeeName: employee?.full_name || 'Unknown employee',
+        branch: (employee?.get('branch') as any)?.name || 'Head Office',
+        department: (employee?.get('department') as any)?.name || 'General',
+        leaveType: ((request.get('leaveType') as any)?.code || (request.get('leaveType') as any)?.name || 'Leave'),
+        fromDate: request.start_date,
+        toDate: request.end_date,
+        totalDays,
+        status: request.status,
+        classification: allocation?.classification || null,
+        clDays: allocation?.clDays || 0,
+        lopDays: allocation?.lopDays || 0,
+        reason: request.reason,
+      };
+    });
+    const approved = rows.filter((row) => row.status === 'Approved');
+    const summary = {
+      totalEmployeesOnLeave: new Set(approved.filter((row) => row.fromDate <= (filters.endDate || '9999-12-31') && row.toDate >= (filters.startDate || '0000-01-01')).map((row) => row.employeeId)).size,
+      pendingRequests: rows.filter((row) => row.status === 'Pending').length,
+      totalCLDays: Number(approved.reduce((sum, row) => sum + row.clDays, 0).toFixed(1)),
+      totalLOPDays: Number(approved.reduce((sum, row) => sum + row.lopDays, 0).toFixed(1)),
+    };
+    const departments = Array.from(new Map(
+      employees
+        .map((employee) => employee.get('department') as any)
+        .filter(Boolean)
+        .map((department) => [Number(department.id), { id: Number(department.id), name: department.name }])
+    ).values()).sort((a, b) => a.name.localeCompare(b.name));
+    return { rows, summary, departments, policy: { cycle: 'monthly', clEntitlement: 1 } };
+  }
+
+  public async getEmployeeLeaveSummary(employeeId: number) {
+    const employee = await Employee.findByPk(employeeId, {
+      include: [
+        { model: Branch, as: 'branch', attributes: ['id', 'name'] },
+        { model: Department, as: 'department', attributes: ['id', 'name'] },
+      ],
+    });
+    if (!employee) throw new AppError('Employee not found.', 404);
+    const requests = await LeaveRequest.findAll({
+      where: { employee_id: employeeId },
+      include: [{ model: LeaveType, as: 'leaveType', attributes: ['id', 'name', 'code'] }],
+      order: [['start_date', 'DESC'], ['id', 'DESC']],
+    });
+    const allocations = await this.getApprovedLeaveAllocations([employeeId]);
+    const allocationMap = new Map(allocations.map((allocation) => [allocation.requestId, allocation]));
+    const history = requests.map((request) => {
+      const allocation = allocationMap.get(Number(request.id));
+      return {
+        id: request.id,
+        fromDate: request.start_date,
+        toDate: request.end_date,
+        totalDays: Number(request.total_days || 0),
+        status: request.status,
+        leaveType: (request.get('leaveType') as any)?.code || (request.get('leaveType') as any)?.name || 'Leave',
+        classification: allocation?.classification || null,
+        clDays: allocation?.clDays || 0,
+        lopDays: allocation?.lopDays || 0,
+      };
+    });
+    const approved = history.filter((item) => item.status === 'Approved');
+    return {
+      employee: {
+        id: employee.id,
+        employeeId: employee.employee_code,
+        name: employee.full_name,
+        branch: (employee.get('branch') as any)?.name || 'Head Office',
+        department: (employee.get('department') as any)?.name || 'General',
+      },
+      summary: {
+        totalRequests: history.length,
+        approvedDays: Number(approved.reduce((sum, item) => sum + item.totalDays, 0).toFixed(1)),
+        pendingDays: Number(history.filter((item) => item.status === 'Pending').reduce((sum, item) => sum + item.totalDays, 0).toFixed(1)),
+        rejectedDays: Number(history.filter((item) => item.status === 'Rejected').reduce((sum, item) => sum + item.totalDays, 0).toFixed(1)),
+        totalCLEntitlement: 1,
+        clConsumed: Number(approved.reduce((sum, item) => sum + item.clDays, 0).toFixed(1)),
+        remainingCL: Number(Math.max(0, 1 - approved.reduce((sum, item) => sum + item.clDays, 0)).toFixed(1)),
+        totalLOPDays: Number(approved.reduce((sum, item) => sum + item.lopDays, 0).toFixed(1)),
+      },
+      history,
+    };
+  }
+
   public async reviewLeaveRequest(
     leaveRequestId: number,
     adminUserId: number,
@@ -749,7 +957,11 @@ export class LeaveService {
         : { monthlyLimit: null, isUnlimited: true, requiresAdminApproval: true };
 
       if (action === 'Approved') {
-        if (!policy.isUnlimited && policy.monthlyLimit !== null) {
+        // CL requests are intentionally allowed beyond the one-day monthly
+        // entitlement; the excess is classified as LOP by the reporting
+        // allocation. Other configured monthly leave limits remain enforced.
+        const isCasualLeave = (leaveTypeObj?.code || '').toUpperCase() === 'CL' || leaveTypeObj?.name?.toLowerCase().includes('casual');
+        if (!isCasualLeave && !policy.isUnlimited && policy.monthlyLimit !== null) {
           const calcCheck = await this.calculateLeaveDays(request.start_date, request.end_date);
           const daysByMonth = new Map<string, number>();
           for (const wd of calcCheck.workingDates) {
